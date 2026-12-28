@@ -26,8 +26,8 @@ services:
       ENVIRONMENT: production
       DEBUG: "false"
       DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD}
-      ALLOWED_HOSTS: ${APP_DOMAIN},api.${APP_DOMAIN}
-      ALLOW_ORIGINS: https://${APP_DOMAIN}
+      ALLOWED_HOSTS: ${APP_DOMAIN:?set APP_DOMAIN},api.${APP_DOMAIN:?set APP_DOMAIN}
+      ALLOW_ORIGINS: https://${APP_DOMAIN:?set APP_DOMAIN}
       TEST_LOGIN_BYPASS: "false"
       # Scraper token for /metrics; when empty, only an admin JWT can read it.
       METRICS_TOKEN: ${METRICS_TOKEN:-}
@@ -44,7 +44,7 @@ services:
   nginx:
     image: nginx:stable
     environment:
-      APP_DOMAIN: ${APP_DOMAIN}
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN}
       # Render nginx.conf from the template on container start (envsubst).
       NGINX_ENVSUBST_OUTPUT_DIR: /etc/nginx
     depends_on:
