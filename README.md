@@ -2,6 +2,17 @@
 
 A comprehensive digital inspection management system designed for fabrication projects with advanced user management, multi-project support, and real-time analytics.
 
+> **DSH web-application agent plugin suite.** The `qa-engineering-suite` DSH skill/plugin lives in
+> [`dsh-plugins/qa-engineering-suite/`](dsh-plugins/qa-engineering-suite/) (installed copy under
+> `.dsh/skills/qa-engineering-suite/`, packaged as `qa-engineering-suite.zip`; build/install with
+> `python build_dsh_plugin.py --install <project>`). It covers security/reliability review, UX and
+> performance budgets, RAG-memory evaluation, seeded Playwright E2E, API performance smoke,
+> bundle gzip budgets, and durable `Idempotency-Key` retries. See the plugin README and
+> [`docs/performance-baseline.md`](docs/performance-baseline.md) /
+> [`docs/web-development-improvement-plan.md`](docs/web-development-improvement-plan.md).
+> Verified baseline (2026-12-29): full `qa_gate --profile full --run` PASS, 195 backend tests,
+> 63-case offline AI/RAG eval, 5/5 seeded Playwright E2E, bundle and API p95 budgets pass.
+
 ## 🌟 Features
 
 ### Core Functionality

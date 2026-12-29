@@ -4,7 +4,10 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import JSONResponse
 import os
 import logging
+import re
 import secrets
+import time
+import uuid
 from datetime import datetime
 from sqlalchemy import text, inspect
 from sqlalchemy.exc import SQLAlchemyError
@@ -398,6 +401,16 @@ async def startup_event():
         _ensure_default_users()
     logger.info("Application startup completed successfully")
 
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Release pooled database connections cleanly on process shutdown."""
+    logger.info("Shutting down; disposing database engine")
+    try:
+        engine.dispose()
+    except Exception as exc:  # pragma: no cover - defensive shutdown path
+        logger.warning("Database engine dispose failed during shutdown: %s", exc)
+
 # CORS middleware - restrict origins in production
 origins_env = os.getenv("ALLOW_ORIGINS")
 _environment = os.getenv("ENVIRONMENT", "development")
@@ -420,7 +433,8 @@ app.add_middleware(
     allow_origins=allow_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+    expose_headers=["X-Request-ID"],
 )
 
 # Trusted host middleware for security
@@ -430,6 +444,30 @@ app.add_middleware(
     TrustedHostMiddleware,
     allowed_hosts=allowed_hosts
 )
+
+
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+
+
+@app.middleware("http")
+async def add_request_id(request: Request, call_next):
+    """Propagate a safe request id and log one structured request line."""
+    supplied = request.headers.get("X-Request-ID", "")
+    request_id = supplied if _REQUEST_ID_RE.match(supplied) else uuid.uuid4().hex[:16]
+    request.state.request_id = request_id
+    started = time.perf_counter()
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    if request.url.path not in {"/health", "/health/live", "/health/ready"}:
+        logger.info(
+            "request method=%s path=%s status=%s duration_ms=%.2f request_id=%s",
+            request.method,
+            request.url.path,
+            response.status_code,
+            (time.perf_counter() - started) * 1000,
+            request_id,
+        )
+    return response
 
 
 @app.middleware("http")
@@ -508,6 +546,38 @@ async def health_check():
         health_status["unhealthy_services"] = unhealthy_services
     
     return health_status
+
+
+@app.get("/health/live")
+async def health_live():
+    """Liveness probe: the process is up and serving requests (no dependency I/O)."""
+    return {
+        "status": "alive",
+        "timestamp": datetime.utcnow().isoformat(),
+    }
+
+
+@app.get("/health/ready")
+async def health_ready():
+    """Readiness probe: critical dependencies (database) are usable."""
+    try:
+        db_healthy = bool(check_database_health())
+    except Exception:
+        db_healthy = False
+    payload = {
+        "status": "ready" if db_healthy else "not_ready",
+        "timestamp": datetime.utcnow().isoformat(),
+        "services": {
+            "database": {
+                "status": "healthy" if db_healthy else "unhealthy",
+                "type": engine.dialect.name,
+            },
+            "ai_configured": bool(
+                os.getenv("DEEPSEEK_API_KEY") or os.getenv("AI_API_KEY")
+            ),
+        },
+    }
+    return JSONResponse(status_code=200 if db_healthy else 503, content=payload)
 
 def build_prometheus_metrics() -> bytes:
     """Render the application metrics in Prometheus text exposition format.

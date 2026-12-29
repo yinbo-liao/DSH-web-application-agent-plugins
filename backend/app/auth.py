@@ -103,6 +103,13 @@ def production_config_violations(environ: Optional[Mapping[str, str]] = None) ->
             "DEFAULT_ADMIN_PASSWORD is missing, shorter than "
             f"{MIN_ADMIN_PASSWORD_LENGTH} characters, or a known weak default in production"
         )
+    # Legacy /ai/* routes default AI_ALLOW_MOCK to true; in production they must be
+    # forced off explicitly or they can silently fabricate live-looking output.
+    if _env_flag(env, "AI_ALLOW_MOCK", "true"):
+        violations.append(
+            "AI_ALLOW_MOCK must be explicitly false in production "
+            "(legacy /ai/* mock routes disabled)"
+        )
     db_type = str(env.get("DB_TYPE", "sqlite")).strip().lower()
     if db_type != "sqlite":
         # database.py falls back to postgres:postgres when DATABASE_URL is unset.

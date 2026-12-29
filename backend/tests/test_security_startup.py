@@ -16,6 +16,7 @@ STRONG_ENV = {
     "DEFAULT_ADMIN_PASSWORD": STRONG_ADMIN_PASSWORD,
     "DB_TYPE": "postgres",
     "DATABASE_URL": "postgresql://app:Very-Strong-Db-Pass-987@db:5432/mpdms",
+    "AI_ALLOW_MOCK": "false",
 }
 
 
@@ -44,6 +45,17 @@ def test_production_rejects_missing_or_weak_secret_key(secret):
 def test_production_rejects_debug_true():
     with pytest.raises(RuntimeError, match="DEBUG"):
         validate_production_config(_env(DEBUG="true"))
+
+
+def test_production_requires_explicit_ai_mock_disabled():
+    # Unset defaults to true in the legacy /ai/* routes; production must set false.
+    env = _env()
+    env.pop("AI_ALLOW_MOCK")
+    with pytest.raises(RuntimeError, match="AI_ALLOW_MOCK"):
+        validate_production_config(env)
+    with pytest.raises(RuntimeError, match="AI_ALLOW_MOCK"):
+        validate_production_config(_env(AI_ALLOW_MOCK="true"))
+    assert production_config_violations(_env(AI_ALLOW_MOCK="false")) == []
 
 
 @pytest.mark.parametrize("password", [None, "", "short", "admin123", "password123", "changeme"])

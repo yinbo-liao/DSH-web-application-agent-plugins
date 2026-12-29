@@ -59,6 +59,32 @@ The account needs at least one **structure** project. Screens are asserted by
 their `h1` heading and by the absence of the shared error alert, so a failing
 API call fails the run.
 
+### Seeded production-build stack (CI/local)
+
+```powershell
+# backend (one shell)
+$env:DB_TYPE="sqlite"; $env:SQLITE_PATH="$env:TEMP\mpdms-e2e.db"
+$env:ALLOWED_HOSTS="127.0.0.1,localhost,testserver"
+$env:ALLOW_ORIGINS="http://127.0.0.1:5000,http://localhost:5000"
+$env:DEFAULT_ADMIN_PASSWORD="E2E-Admin-Seed-Pass-42!"
+$env:RUN_STARTUP_BOOTSTRAP="true"; $env:DEEPSEEK_API_KEY=""
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+# seed after the backend is ready (same SQLite path):
+python scripts/seed_e2e.py --sqlite "$env:SQLITE_PATH"
+
+# frontend (production build served with SPA fallback):
+cd frontend
+$env:REACT_APP_API_URL="http://127.0.0.1:8000/api/v1"; npm run build
+python scripts/serve_build.py --dir build --host 127.0.0.1 --port 5000
+$env:E2E_EMAIL="e2e@example.test"; $env:E2E_PASSWORD="E2E-Pass-2026!"
+$env:E2E_BASE_URL="http://127.0.0.1:5000"; npx playwright test
+```
+
+CI's `e2e` job runs exactly this sequence on a temp SQLite DB and uploads Playwright
+artifacts; `npm run perf:budget` checks bundle gzip budgets; the `perf` job runs
+`python backend/scripts/perf_smoke.py --iterations 10` against seeded bulk data
+(see [`performance-baseline.md`](performance-baseline.md)).
+
 ## Backend environment variables
 
 ### Required in production
@@ -132,9 +158,20 @@ migrate the data manually first — do not stamp a divergent schema.
 | `DEEPSEEK_MODEL` | `deepseek-flash` | Model name |
 | `AI_ASSISTANT_ENABLED` | `true` | Feature switch |
 | `AI_ASSISTANT_RATE_LIMIT` | built-in | Requests per window per user |
-| `AI_ALLOW_MOCK` | `true` | Legacy `/ai/*` mock output; set `false` in production |
+| `AI_TIMEOUT_SECONDS` | `30` | Per-attempt timeout for LLM HTTP calls (assistant + legacy `/ai/*`) |
+| `AI_MAX_RETRIES` | `3` | Bounded attempts for transient timeouts/429/5xx |
+| `AI_RETRY_BASE_SECONDS` / `AI_RETRY_MAX_SECONDS` | `1` / `4` | Exponential backoff base/cap with equal jitter (legacy routes cap at 8) |
+| `AI_ALLOW_MOCK` | `true` (dev only) | Legacy `/ai/*` mock output. Production startup fails unless explicitly `false`; both compose files set `false` |
 
-The remaining `AI_*` knobs (RAG, memory, tool rounds, timeouts, fuzzy threshold) are listed in `CLAUDE.md`.
+The remaining `AI_*` knobs (RAG, memory, tool rounds, fuzzy threshold) are listed in `CLAUDE.md`.
+
+### Health and observability
+
+- `GET /health/live` — dependency-free liveness probe.
+- `GET /health/ready` — checks the database; returns `503` when not ready.
+- `GET /health` — legacy summary (kept for compatibility).
+- `GET /metrics` — Prometheus text; requires `METRICS_TOKEN` bearer or an admin JWT.
+- Responses include a sanitized/generated `X-Request-ID`; paths (excluding health probes) are logged with method, status, duration, and request id.
 
 ## Frontend environment variables
 

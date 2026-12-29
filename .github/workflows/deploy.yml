@@ -1,0 +1,420 @@
+name: Deploy
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      # Setup Python for backend
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+      
+      # Cache Python dependencies
+      - name: Cache Python dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-${{ hashFiles('backend/requirements.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-
+      
+      # Backend setup
+      - name: Backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r backend/requirements.txt
+      
+      # Backend tests and checks
+      - name: Backend syntax check
+        run: |
+          python -m py_compile backend/app/*.py backend/app/routes/*.py backend/app/models.py
+      
+      - name: Backend tests
+        working-directory: backend
+        env:
+          DB_TYPE: sqlite
+          ENVIRONMENT: development
+          SECRET_KEY: ci-test-secret-key
+          DEFAULT_ADMIN_PASSWORD: admin123
+          ALLOWED_HOSTS: testserver,localhost,127.0.0.1
+        # Coverage floor (2026-11-06 baseline: 59%). Raise it as coverage improves.
+        run: python -m pytest tests -q --cov=app --cov-report=term-missing --cov-fail-under=55
+
+      - name: Backend RAG/Memory/eval tests and offline AI evaluation
+        working-directory: backend
+        env:
+          DB_TYPE: sqlite
+          ENVIRONMENT: development
+          SECRET_KEY: ci-test-secret-key
+          DEFAULT_ADMIN_PASSWORD: admin123
+          ALLOWED_HOSTS: testserver,localhost,127.0.0.1
+          DEEPSEEK_API_KEY: ""
+        run: |
+          python -m pytest tests/test_rag_service.py tests/test_ai_memory.py tests/test_ai_eval.py tests/test_ai_legacy_guards.py -q
+          python scripts/ai_eval.py --mode fake
+      
+      # Setup Node.js for frontend
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      
+      # Cache npm dependencies
+      - name: Cache npm dependencies
+        uses: actions/cache@v4
+        with:
+          path: frontend/node_modules
+          key: ${{ runner.os }}-npm-${{ hashFiles('frontend/package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+      
+      # Frontend build and tests
+      - name: Frontend dependencies
+        working-directory: frontend
+        run: npm ci
+      
+      - name: Frontend build with lint check
+        working-directory: frontend
+        run: npm run build
+
+      - name: Frontend bundle budget
+        working-directory: frontend
+        run: npm run perf:budget
+      
+      - name: Frontend type check
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Frontend tests
+        working-directory: frontend
+        env:
+          CI: "true"
+        run: npm test -- --watchAll=false
+
+  e2e:
+    # Production CRA build + seeded SQLite backend, exercised by Playwright
+    # (login + authenticated structure inspection flow) on real HTTP/CORS.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Backend dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build frontend for E2E
+        working-directory: frontend
+        env:
+          REACT_APP_API_URL: http://127.0.0.1:8000/api/v1
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run seeded authenticated Playwright flow
+        env:
+          DB_TYPE: sqlite
+          SQLITE_PATH: ${{ runner.temp }}/mpdms-e2e.db
+          ENVIRONMENT: development
+          SECRET_KEY: e2e-not-a-secret
+          DEFAULT_ADMIN_PASSWORD: E2E-Admin-Seed-Pass-42!
+          ALLOWED_HOSTS: 127.0.0.1,localhost,testserver
+          ALLOW_ORIGINS: http://127.0.0.1:5000,http://localhost:5000
+          TEST_LOGIN_BYPASS: "false"
+          DEEPSEEK_API_KEY: ""
+          AI_API_KEY: ""
+          RUN_STARTUP_BOOTSTRAP: "true"
+          E2E_EMAIL: e2e@example.test
+          E2E_PASSWORD: E2E-Pass-2026!
+          E2E_BASE_URL: http://127.0.0.1:5000
+        run: |
+          cd backend
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > "$RUNNER_TEMP/backend.log" 2>&1 &
+          ready=0
+          for i in {1..40}; do
+            if curl -fsS http://127.0.0.1:8000/health/ready > /dev/null; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" != "1" ]; then cat "$RUNNER_TEMP/backend.log"; exit 1; fi
+          python scripts/seed_e2e.py --sqlite "$SQLITE_PATH"
+          cd ../frontend
+          python scripts/serve_build.py --dir build --host 127.0.0.1 --port 5000 > "$RUNNER_TEMP/frontend.log" 2>&1 &
+          up=0
+          for i in {1..40}; do
+            if curl -fsS http://127.0.0.1:5000/login > /dev/null; then up=1; break; fi
+            sleep 1
+          done
+          if [ "$up" != "1" ]; then cat "$RUNNER_TEMP/frontend.log"; exit 1; fi
+          npx playwright test
+
+      - name: Upload Playwright artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-artifacts
+          path: |
+            frontend/playwright-report
+            frontend/test-results
+          if-no-files-found: ignore
+
+  perf:
+    # Seeded SQLite stack + deterministic assistant fallback; enforces p95 budgets.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Backend dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Run API performance smoke
+        env:
+          DB_TYPE: sqlite
+          SQLITE_PATH: ${{ runner.temp }}/mpdms-perf.db
+          ENVIRONMENT: development
+          SECRET_KEY: perf-not-a-secret
+          DEFAULT_ADMIN_PASSWORD: E2E-Admin-Seed-Pass-42!
+          ALLOWED_HOSTS: 127.0.0.1,localhost,testserver
+          TEST_LOGIN_BYPASS: "false"
+          DEEPSEEK_API_KEY: ""
+          AI_API_KEY: ""
+          RUN_STARTUP_BOOTSTRAP: "true"
+          AI_ASSISTANT_RATE_LIMIT: "200"
+          AI_RATE_LIMIT: "200"
+        run: |
+          cd backend
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 > "$RUNNER_TEMP/backend.log" 2>&1 &
+          ready=0
+          for i in {1..40}; do
+            if curl -fsS http://127.0.0.1:8000/health/live > /dev/null; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" != "1" ]; then cat "$RUNNER_TEMP/backend.log"; exit 1; fi
+          python scripts/seed_e2e.py --sqlite "$SQLITE_PATH" --bulk 200
+          python scripts/perf_smoke.py --base-url http://127.0.0.1:8000 --iterations 10
+
+      - name: Upload performance report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-report
+          path: artifacts/qa/perf-report.json
+          if-no-files-found: ignore
+
+  migrations:
+    # Proves a fresh PostgreSQL database reaches the current schema through
+    # Alembic alone, which is what production runs (RUN_STARTUP_BOOTSTRAP=false).
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: mpdms_migrations
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install backend dependencies
+        run: pip install -r backend/requirements.txt
+
+      - name: Upgrade a fresh PostgreSQL database
+        working-directory: backend
+        env:
+          DB_TYPE: postgres
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/mpdms_migrations
+        run: |
+          alembic upgrade head
+          alembic current
+          python - <<'PY'
+          import os
+          from sqlalchemy import create_engine, inspect
+          from app.models import Base
+
+          engine = create_engine(os.environ["DATABASE_URL"])
+          tables = set(inspect(engine).get_table_names())
+          missing = set(Base.metadata.tables) - tables
+          assert not missing, f"missing tables after migration: {sorted(missing)}"
+          print(f"schema ok: {len(Base.metadata.tables)} application tables")
+          PY
+
+  security:
+    # Dependency and static-analysis gates (Phase 2.5 of the improvement plan).
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Python dependency audit
+        run: |
+          python -m pip install --upgrade pip pip-audit
+          pip-audit -r backend/requirements.txt --strict --desc on
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '18'
+
+      - name: npm production dependency audit
+        working-directory: frontend
+        # Only shipped (non-dev) packages: a vulnerable react-scripts dev chain
+        # should not block a release, a vulnerable runtime package must.
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: python, javascript-typescript
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v3
+
+  deploy:
+    # Manual-only. Configure repository variables DEPLOY_PATH, DEPLOY_REPO_URL, APP_DOMAIN.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    needs: [build-and-test, e2e, perf, migrations, security]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify deploy configuration
+        run: |
+          test -n "${{ vars.DEPLOY_PATH }}" || { echo "::error::Set repository variable DEPLOY_PATH (e.g. /srv/mpdms)"; exit 1; }
+          test -n "${{ vars.DEPLOY_REPO_URL }}" || { echo "::error::Set repository variable DEPLOY_REPO_URL"; exit 1; }
+          test -n "${{ vars.APP_DOMAIN }}" || { echo "::error::Set repository variable APP_DOMAIN"; exit 1; }
+
+      - name: Prepare remote checkout
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: ${{ secrets.PROD_SSH_HOST }}
+          username: ${{ secrets.PROD_SSH_USER }}
+          key: ${{ secrets.PROD_SSH_KEY }}
+          script: |
+            set -e
+            DEPLOY_PATH="${{ vars.DEPLOY_PATH }}"
+            REPO_URL="${{ vars.DEPLOY_REPO_URL }}"
+            if [ ! -d "$DEPLOY_PATH/.git" ]; then
+              echo "Cloning repository..."
+              mkdir -p "$(dirname "$DEPLOY_PATH")"
+              git clone "$REPO_URL" "$DEPLOY_PATH"
+            fi
+            cd "$DEPLOY_PATH"
+            echo "Pulling latest changes..."
+            git fetch origin main
+            git reset --hard origin/main
+
+      # Copy frontend build to server (correct path: frontend/build/)
+      - name: Copy frontend build to server
+        uses: burnett01/rsync-deployments@6.0.0
+        with:
+          switches: -avz --delete
+          path: frontend/build/
+          remote_path: ${{ vars.DEPLOY_PATH }}/frontend/build/
+          remote_host: ${{ secrets.PROD_SSH_HOST }}
+          remote_user: ${{ secrets.PROD_SSH_USER }}
+          remote_key: ${{ secrets.PROD_SSH_KEY }}
+      
+      # Deploy via SSH with improved script
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1.0.0
+        with:
+          host: ${{ secrets.PROD_SSH_HOST }}
+          username: ${{ secrets.PROD_SSH_USER }}
+          key: ${{ secrets.PROD_SSH_KEY }}
+          script: |
+            set -e
+            echo "Starting deployment..."
+
+            cd "${{ vars.DEPLOY_PATH }}"
+
+            # Create environment file with proper variable substitution
+            echo "Creating environment file..."
+            cat > deploy/.env << EOF
+            POSTGRES_DB=${POSTGRES_DB:-appdb}
+            POSTGRES_USER=${POSTGRES_USER:-appuser}
+            POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-changeme}
+            SECRET_KEY=${SECRET_KEY:-please-change-this-secret-key}
+            METRICS_TOKEN=${{ secrets.METRICS_TOKEN }}
+            CERTBOT_EMAIL=${{ secrets.CERTBOT_EMAIL }}
+            APP_DOMAIN=${{ vars.APP_DOMAIN }}
+            EOF
+            
+            # Start Docker containers
+            echo "Starting Docker containers..."
+            docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
+            
+            # Wait for services to be ready
+            echo "Waiting for services to be ready..."
+            sleep 10
+            
+            # Setup SSL certificates if needed
+            echo "Setting up SSL certificates..."
+            docker compose -f deploy/docker-compose.yml --env-file deploy/.env run --rm certbot certonly \
+              --webroot -w /var/www/certbot \
+              -d app.${{ vars.APP_DOMAIN }} \
+              -d api.${{ vars.APP_DOMAIN }} \
+              --agree-tos \
+              -m ${{ secrets.CERTBOT_EMAIL }} \
+              --non-interactive \
+              --dry-run || echo "Certificate setup completed or already exists"
+            
+            # Reload nginx configuration
+            echo "Reloading nginx..."
+            docker compose -f deploy/docker-compose.yml --env-file deploy/.env exec -T nginx nginx -s reload || true
+            
+            # Clean up old Docker images
+            echo "Cleaning up old Docker images..."
+            docker image prune -f || true
+            
+            echo "Deployment completed successfully!"
