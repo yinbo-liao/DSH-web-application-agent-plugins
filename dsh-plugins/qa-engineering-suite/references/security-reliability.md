@@ -41,10 +41,12 @@ manifest is not a security boundary.
       Circuit breaker remains a follow-up if upstream instability warrants it.
 - [ ] DB transaction boundaries for multi-write flows (uploads, NDT sync, user/project admin);
       rollback on failure; no partial rows; verify with tests.
-- [x] Durable `Idempotency-Key` on `POST /api/v1/ai/assistant/chat` (`idempotency_records`
-      table + migration `e4f5a6b7c8d9`): replay, 409 payload/in-flight conflict, 422 invalid key,
-      per-user scope, TTL expiry, reservation release on handler failure. Extend the same
-      helper to uploads/NDT sync as those flows are refactored; add concurrency/race tests.
+- [x] Durable `Idempotency-Key` (`idempotency_records` + migration `e4f5a6b7c8d9`): replay,
+      409 payload/in-flight conflict, 422 invalid key, per-user scope, TTL expiry, reservation
+      release on handler failure. Covered on assistant chat, master-joint/material/WPS/welder
+      uploads (file SHA-256 hash via `@idempotent_route`), and NDT sync joint/project/all
+      routes (shared project path; `/sync/all` declared before `/sync/{project_id}`). Add
+      concurrency/race tests for the invariant across workers.
 - [ ] Connection pool size/timeouts tuned for SQLite (`StaticPool`) vs PostgreSQL (`QueuePool`)
       differences; no session leakage; read-only health check uses `text("SELECT 1")`.
 - [x] Liveness vs readiness: `/health/live` (dependency-free) and `/health/ready` (DB check,

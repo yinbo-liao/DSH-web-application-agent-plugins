@@ -19,7 +19,8 @@ CHECK_DIMENSION = [
     ("backend-coverage", "Functional"), ("alembic-offline-sql", "Reliability"),
     ("compose-config", "Reliability"), ("backend-rag-tests", "RAG Memory"),
     ("backend-ai-eval", "RAG Memory"), ("rag-readiness", "RAG Memory"),
-    ("perf-smoke", "Performance"),
+    ("perf-smoke", "Performance"), ("load-smoke", "Performance"),
+    ("postgres-explain", "Performance"),
 ]
 
 
@@ -66,15 +67,21 @@ def build_data(root: Path, gate_report: Path | None, input_path: Path | None, ve
     elif gate_report and gate_report.is_file():
         report = json.loads(gate_report.read_text(encoding="utf-8"))
         checks = list(report.get("checks") or [])
-        perf_report = root / "artifacts" / "qa" / "perf-report.json"
-        if perf_report.is_file():
+        for check_id, report_name in (
+            ("perf-smoke", "perf-report.json"),
+            ("load-smoke", "load-test-report.json"),
+            ("postgres-explain", "postgres-explain-report.json"),
+        ):
+            report_path = root / "artifacts" / "qa" / report_name
+            if not report_path.is_file():
+                continue
             try:
-                perf = json.loads(perf_report.read_text(encoding="utf-8"))
+                data = json.loads(report_path.read_text(encoding="utf-8"))
                 checks.append({
-                    "id": "perf-smoke",
-                    "status": "passed" if perf.get("passed") else "failed",
-                    "exitCode": 0 if perf.get("passed") else 1,
-                    "evidencePath": str(perf_report),
+                    "id": check_id,
+                    "status": "passed" if data.get("passed") else "failed",
+                    "exitCode": 0 if data.get("passed") else 1,
+                    "evidencePath": str(report_path),
                     "required": False,
                 })
             except Exception:

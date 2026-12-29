@@ -50,6 +50,8 @@ class InspectionStatus(str, Enum):
     COMPLETED = "completed"
     ACCEPTED = "accepted"
     REJECTED = "rejected"
+    # Legacy alias still present in older material rows; displayed as Accepted.
+    INSPECTED = "inspected"
   
 class NDTRequestStatus(str, Enum):
     PENDING = "pending"

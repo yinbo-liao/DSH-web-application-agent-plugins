@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None) -> int:
     high = sum(1 for g in gaps if g["severity"] == "high")
     payload = {
         "suite": "qa-engineering-suite",
-        "version": "0.4.0",
+        "version": "0.5.0",
         "area": "rag-memory",
         "facts": facts,
         "gaps": gaps,

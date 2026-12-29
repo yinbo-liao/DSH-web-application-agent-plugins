@@ -214,7 +214,14 @@ export class ApiService {
   // =========================================================================
   static async getMaterialRegister(
     projectId: number,
-    options?: { skip?: number; limit?: number }
+    options?: {
+      skip?: number;
+      limit?: number;
+      piece_mark_no?: string;
+      material_type?: string;
+      heat_no?: string;
+      inspection_status?: string;
+    }
   ): Promise<MaterialRegister[]> {
     const response = await axios.get('/structure/material-register', {
       params: { project_id: projectId, ...(options || {}) },
@@ -476,8 +483,13 @@ export class ApiService {
   // =========================================================================
   // WPS Register
   // =========================================================================
-  static async getWPSRegister(projectId: number): Promise<any[]> {
-    const response = await axios.get('/wps-register', { params: { project_id: projectId } });
+  static async getWPSRegister(
+    projectId: number,
+    options?: { skip?: number; limit?: number; job_trade?: string }
+  ): Promise<any[]> {
+    const response = await axios.get('/wps-register', {
+      params: { project_id: projectId, ...(options || {}) },
+    });
     return response.data;
   }
 
@@ -507,8 +519,13 @@ export class ApiService {
   // =========================================================================
   // Welder Register
   // =========================================================================
-  static async getWelderRegister(projectId: number): Promise<any[]> {
-    const response = await axios.get('/welder-register', { params: { project_id: projectId } });
+  static async getWelderRegister(
+    projectId: number,
+    options?: { skip?: number; limit?: number; qualification?: string; status?: string }
+  ): Promise<any[]> {
+    const response = await axios.get('/welder-register', {
+      params: { project_id: projectId, ...(options || {}) },
+    });
     return response.data;
   }
 
@@ -700,13 +717,35 @@ export class ApiService {
   // =========================================================================
 
   // Master Joint List
-  static async getStructureMasterJointList(projectId: number, structureCategory?: string, pageNo?: string, excludeWithFitup?: boolean, blockNo?: string, jointNo?: string): Promise<any[]> {
+  static async getStructureMasterJointList(
+    projectId: number,
+    structureCategory?: string,
+    pageNo?: string,
+    excludeWithFitup?: boolean,
+    blockNo?: string,
+    jointNo?: string,
+    options?: {
+      skip?: number;
+      limit?: number;
+      block_no_contains?: string;
+      draw_no_contains?: string;
+      joint_no_contains?: string;
+      inspection_category_contains?: string;
+      fit_up_report_no_contains?: string;
+      final_report_no_contains?: string;
+    }
+  ): Promise<any[]> {
     const params: any = { project_id: projectId };
     if (structureCategory) params.structure_category = structureCategory;
     if (pageNo) params.page_no = pageNo;
     if (excludeWithFitup) params.exclude_with_fitup = excludeWithFitup;
     if (blockNo) params.block_no = blockNo;
     if (jointNo) params.joint_no = jointNo;
+    if (options && Object.keys(options).length) {
+      for (const [key, value] of Object.entries(options)) {
+        if (value !== undefined && value !== null && value !== '') params[key] = value;
+      }
+    }
     const response = await axios.get('/structure/master-joint-list', { params });
     return response.data;
   }

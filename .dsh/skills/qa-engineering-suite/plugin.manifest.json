@@ -1,6 +1,6 @@
 {
   "name": "qa-engineering-suite",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "End-to-end QA, security, reliability, UX, RAG memory and performance skill suite for FastAPI + PostgreSQL + React/Vite projects (tailored to structure_project).",
   "kind": "dsh-skill-bundle",
   "entrypoint": "SKILL.md",

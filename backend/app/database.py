@@ -14,6 +14,22 @@ database_url = os.getenv(
     "postgresql://postgres:postgres@localhost:5432/project_management"
 )
 
+
+def normalize_database_url(url: str) -> str:
+    """Bind bare PostgreSQL URLs to psycopg2 (the driver in requirements.txt).
+
+    SQLAlchemy 2.1 maps ``postgresql://`` to psycopg v3 by default; this project
+    installs psycopg2-binary, so keep both deployment URLs and tests working.
+    """
+    if url.startswith("postgresql://"):
+        return "postgresql+psycopg2://" + url[len("postgresql://"):]
+    if url.startswith("postgres://"):
+        return "postgresql+psycopg2://" + url[len("postgres://"):]
+    return url
+
+
+database_url = normalize_database_url(database_url)
+
 # Check environment for database selection
 _db_type = os.getenv("DB_TYPE", "sqlite").lower()
 use_sqlite = _db_type == "sqlite"

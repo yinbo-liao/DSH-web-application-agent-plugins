@@ -53,7 +53,8 @@ npm run e2e                # adds the login → project → inspection screens f
 | Variable | Default | Purpose |
 |---|---|---|
 | `E2E_BASE_URL` | `http://localhost:5000` | Origin the specs drive |
-| `E2E_EMAIL` / `E2E_PASSWORD` | unset | Credentials for the authenticated flow; unset ⇒ that spec is skipped |
+| `E2E_EMAIL` / `E2E_PASSWORD` | unset | Admin credentials for the authenticated flows; unset ⇒ those specs are skipped |
+| `E2E_VISITOR_EMAIL` / `E2E_VISITOR_PASSWORD` | unset | Visitor credentials for `permissions.spec.ts`; unset ⇒ that spec is skipped |
 
 The account needs at least one **structure** project. Screens are asserted by
 their `h1` heading and by the absence of the shared error alert, so a failing
@@ -69,8 +70,8 @@ $env:ALLOW_ORIGINS="http://127.0.0.1:5000,http://localhost:5000"
 $env:DEFAULT_ADMIN_PASSWORD="E2E-Admin-Seed-Pass-42!"
 $env:RUN_STARTUP_BOOTSTRAP="true"; $env:DEEPSEEK_API_KEY=""
 python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-# seed after the backend is ready (same SQLite path):
-python scripts/seed_e2e.py --sqlite "$env:SQLITE_PATH"
+# seed after the backend is ready (same SQLite path; --bulk 60 enables paging E2E):
+python scripts/seed_e2e.py --sqlite "$env:SQLITE_PATH" --bulk 60
 
 # frontend (production build served with SPA fallback):
 cd frontend
@@ -80,10 +81,23 @@ $env:E2E_EMAIL="e2e@example.test"; $env:E2E_PASSWORD="E2E-Pass-2026!"
 $env:E2E_BASE_URL="http://127.0.0.1:5000"; npx playwright test
 ```
 
-CI's `e2e` job runs exactly this sequence on a temp SQLite DB and uploads Playwright
-artifacts; `npm run perf:budget` checks bundle gzip budgets; the `perf` job runs
-`python backend/scripts/perf_smoke.py --iterations 10` against seeded bulk data
-(see [`performance-baseline.md`](performance-baseline.md)).
+CI's `e2e` job runs this sequence on a temp SQLite DB with `--bulk 60` (the default
+visitor is `e2e-visitor@example.test` / `E2E-Visitor-Pass-2026!`, admin is
+`e2e@example.test` / `E2E-Pass-2026!`) and uploads Playwright artifacts; `npm run perf:budget`
+checks bundle gzip budgets; the `perf` job runs `python backend/scripts/perf_smoke.py
+--iterations 10` against seeded bulk data (see [`performance-baseline.md`](performance-baseline.md)).
+
+PostgreSQL performance gates (local disposable test DB or CI `postgres-perf`):
+
+```powershell
+# after alembic upgrade head and seed_e2e.py --allow-postgres-test --bulk 2000
+python backend/scripts/load_test.py --base-url http://127.0.0.1:8000 --workers 4 --requests 100
+python backend/scripts/postgres_explain.py --database-url $env:DATABASE_URL
+```
+
+`seed_e2e.py --allow-postgres-test` refuses production-like URLs, non-local hosts, and
+database names without `test/e2e/perf/ci`; the EXPLAIN script is read-only and applies the
+same guard.
 
 ## Backend environment variables
 
@@ -123,8 +137,10 @@ artifacts; `npm run perf:budget` checks bundle gzip budgets; the `perf` job runs
 | `TEST_LOGIN_BYPASS` | unset | Non-production only; auto-creates/returns an admin bypass user |
 | `METRICS_TOKEN` | unset | When set, `/metrics` requires `Authorization: Bearer <token>` instead of an admin JWT. Use a long random value for Prometheus scrapers. |
 | `AUTH_VERIFY_RATE_LIMIT` | `60` | Per-IP `/verify-token` requests per 60 s |
+| `LOGIN_RATE_LIMIT` / `LOGIN_RATE_WINDOW_SECONDS` | `5` / `60` | Per-IP `/login` + `/token` attempt window (E2E job raises this to 1000 because specs sign in separately) |
 | `AI_RATE_LIMIT` | `30` | Per-user `/ai/*` requests per 60 s |
 | `AI_ASSISTANT_RATE_LIMIT` | `30` | Per-user `/ai/assistant/*` requests per 60 s |
+| `IDEMPOTENCY_TTL_HOURS` | `24` | Replay window for durable `Idempotency-Key` records (`idempotency_records`) |
 
 Access tokens carry a `ver` claim tied to `users.token_version`; `POST
 /api/v1/logout`, password change, and admin password reset revoke every token

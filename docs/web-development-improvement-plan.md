@@ -16,9 +16,11 @@
 
 As of Phase 0 there is a 55% coverage floor. As of Phase 1 there is an Alembic
 migration history, a PostgreSQL migration CI job, and OpenAPI contract tests.
-As of 2026-12-29 the backend has **195 tests**, 67.70% coverage, an offline
-AI/RAG evaluation gate, seeded CI Playwright E2E, API performance smoke and
-bundle-budget gates; PostgreSQL EXPLAIN/load testing remains a follow-up.
+As of 2026-12-29 the backend has **205 tests**, 68.28% coverage, an offline
+AI/RAG evaluation gate, seeded CI Playwright E2E, API performance smoke, bundle-budget and
+PostgreSQL EXPLAIN/load gates; UI server pagination covers Material Register, Master Joint
+List, WPS Register and Welder Register, and durable Idempotency-Key replay covers uploads
+and NDT sync flows.
 
 ## 2. Findings
 
@@ -255,7 +257,21 @@ permission-denied states; PostgreSQL `EXPLAIN (ANALYZE)`/`pg_stat_statements` an
 k6/Locust load test are still needed for DB/large-scale budgets; UI server pagination for
 screens other than MaterialRegister remains Phase 3 UX.
 
-## 12. Non-goals
+## 12. Phase 2+ follow-up execution log (2026-12-29, part 2)
+
+| Item | Change | Verification |
+|---|---|---|
+| 12.1 E2E coverage | Added `ai-assistant.spec.ts` (deterministic typo-scan answer + findings + fallback notice), `permissions.spec.ts` (visitor read-only banner, no admin nav, `/user-management` redirects), `pagination.spec.ts` (server page 2 + debounced server search). Seed now creates visitor account + a WPS/welder typo; management routes wrapped in `AdminRoute`; login rate limit configurable (`LOGIN_RATE_LIMIT`, default 5) and raised for E2E. | **8/8 Playwright specs pass** locally against production build + `--bulk 60` seeded SQLite; CI e2e uses bulk seed + visitor env. |
+| 12.2 PostgreSQL perf | Added migration `f5a6b7c8d9e0` with nine `(project_id, id)` indexes; `ORDER BY id` on list endpoints; `scripts/postgres_explain.py` (required-index check, execution budgets, no seq scan on page/lookup queries); `scripts/load_test.py` (concurrent mixed workload, zero errors, concurrent p95 budgets); CI `postgres-perf` job with Postgres 16; `seed_e2e.py --allow-postgres-test` safety guard. Fixed SQLAlchemy 2.1 bare-Postgres URL binding to `psycopg2` in `database.py`. | Local temporary PostgreSQL 18: migration + seed 2,000 bulk rows; EXPLAIN **PASS** (0.07–0.51 ms, no seq scans); load **PASS** (4 workers/100 requests, 32.6 req/s, max p95 439 ms). Reports under `artifacts/qa/`. |
+| 12.3 UI server pagination | Shared `useDebouncedValue` + `ServerPager`; `EditableTable.serverPagination`; server-side pagination/filtering on Material Register, Master Joint List, WPS Register, and Welder Register; backend filters (`piece_mark_no`, `material_type`, `heat_no`, `inspection_status`, `*_contains`, `job_trade`, `qualification`, `status`); master-joint export now pages through all matching records. Fixed response schema to accept legacy `inspected` material status. | `tests/test_list_filters.py` (filters/order/pagination/legacy status); frontend `tsc --noEmit` + production build clean; pagination E2E passes. |
+| 12.4 Idempotency on write flows | `@idempotent_route` file-content hashing wired to master-joint, material, WPS, and welder uploads; NDT sync joint/project/all (+ aliases) use `execute_idempotent`; fixed `/ndt-sync/sync/all` route shadowing by `/sync/{project_id}`. | `tests/test_idempotency_flows.py` (8 tests: upload replay/conflict/invalid key/failure release; NDT replay/conflict/permission/all); existing upload and idempotency suites pass. |
+
+**Remaining:** extend server pagination to NDTStatus/fitup/final/requests (merged endpoints);
+add PostgreSQL `pg_stat_statements`/production-size load testing; extend idempotency to
+remaining JSON/NDT write routes and upload flows outside the registers; CI `frontend-unit`
+still requires Node 18–20.
+
+## 13. Non-goals
 
 - No framework migration (CRA → Vite, MUI → another system) in these phases.
 - No change to the inspection domain model or workflow.

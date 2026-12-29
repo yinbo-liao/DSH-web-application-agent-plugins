@@ -9,7 +9,7 @@ Playwright, CI workflow) and DSH's actual extension contracts.
 ## What is inside
 
 ```text
-qa-engineering-suite/          # v0.4.0 — aligned with the QA suite brief
+qa-engineering-suite/          # v0.5.0 — aligned with the QA suite brief
 ├── SKILL.md                    # DSH skill entrypoint (real, discoverable)
 ├── plugin.manifest.json        # informational metadata only (not a DSH plugin format)
 ├── README.md
@@ -106,7 +106,22 @@ deterministic fallback, ACL/cross-tenant `must_not_contain` fixtures, prompt-inj
 multi-turn memory), recall@k/citation-accuracy/faithfulness/prompt-injection/leakage metrics
 with thresholds, CI runs the offline eval and RAG/memory test subset, and production startup
 rejects `AI_ALLOW_MOCK=true`. Playwright E2E is now wired into CI via the seeded production-build
-`e2e` job (local baseline 5/5 pass).
+`e2e` job (local baseline 8/8 pass, including AI assistant, visitor permissions and
+server pagination).
+
+### Phase 2+ follow-ups (2026-12-29, part 2)
+
+- E2E: 8/8 specs including AI assistant, visitor read-only/admin redirect, and server
+  pagination/search with `--bulk 60`; seed creates visitor + WPS/welder typo; login rate
+  limit configurable (`LOGIN_RATE_LIMIT`, raised in E2E CI); management routes use `AdminRoute`.
+- PostgreSQL: migration `f5a6b7c8d9e0` adds `(project_id, id)` indexes; `postgres_explain.py`
+  and concurrent `load_test.py` pass locally against PostgreSQL 18 (0.07–0.51 ms EXPLAIN,
+  32.6 req/s, max p95 439 ms); new CI `postgres-perf` job; SQLAlchemy 2.1 URL normalized to
+  `psycopg2`. Reports: `artifacts/qa/{postgres-explain-report,load-test-report}.json`.
+- Server pagination: Material Register, Master Joint List, WPS Register, Welder Register;
+  backend filters/order; debounced search; legacy `inspected` status accepted.
+- Idempotency: uploads (file SHA-256 hash) and NDT sync routes added; fixed `/sync/all`
+  route shadowing.
 
 ### Phase 2+ additions (2026-12-29)
 

@@ -50,16 +50,26 @@ Reference implementation: `frontend/src/components/Common/AsyncState.tsx`,
   master-joint/material lists 700 ms, data-quality 1500 ms, deterministic assistant 2500 ms.
   CI job `perf` seeds 200 bulk rows; reports go to `artifacts/qa/perf-report.json`.
   Measured 2026-12-29 p95: 5.9 / 13.4 / 22.4 / 18.3 / 11.6 / 110.6 ms.
-- **Full load test (remaining):** k6/Locust against PostgreSQL with production-like data;
-  record tool version, commit, dataset size, concurrency, warm-up, p50/p95/p99, error rate.
-  Never target production. EXPLAIN (ANALYZE)/pg_stat_statements still required for DB budgets.
+- **PostgreSQL EXPLAIN + load gates (implemented):** migration `f5a6b7c8d9e0` adds nine
+  `(project_id, id)` indexes; `backend/scripts/seed_e2e.py --allow-postgres-test --bulk 2000`
+  seeds a disposable PG database; `scripts/postgres_explain.py` verifies indexes exist,
+  enforces per-query execution budgets, and rejects seq scans on ordered page/unique lookup
+  queries; `scripts/load_test.py --workers 4 --requests 100` runs a concurrent mixed
+  workload with zero-error + concurrent p95 budgets (500/1000/1000/1000/2000/3000 ms). CI
+  job `postgres-perf` runs PostgreSQL 16. Local PG 18 baseline: EXPLAIN 0.07–0.51 ms;
+  load 32.6 req/s, max p95 439 ms (both PASS). Reports under `artifacts/qa/`.
+- **Full load test (remaining):** k6/Locust with production-size data and
+  pg_stat_statements; never target production.
 - **Frontend UX budget note:** index/route JS target < 200 KB gzip; CRA baseline main JS
   161.7 KB. Measure LCP/INP/CLS with Lighthouse/Web Vitals on the production build (not yet
   automated in CI).
 - API waterfall: use browser devtools/Playwright trace; reduce sequential dashboard calls and
   cache static lookups; no N+1 in summary endpoints.
-- Server pagination: backend supports `skip`/`limit`; `MaterialRegister` uses server paging;
-  other large screens still default to `limit=1000` (Phase 3 UX follow-up).
+- Server pagination (implemented): Material Register + Master Joint List use
+  `EditableTable.serverPagination` with debounced server filters and export-all paging; WPS
+  and Welder registers use `ServerPager` with server-side tab filters; backend list routes
+  order by `id` and support filter params. NDTStatus/fitup/final/requests still merge
+  multiple endpoints and remain Phase 3 UX follow-ups.
 - AI/RAG: measure retrieval latency separately from model latency; token/cost from provider
   response if available; context size cap enforced. Hybrid/pgvector is deferred pending a
   measured recall/faithfulness gap (see `docs/performance-baseline.md`).

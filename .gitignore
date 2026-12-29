@@ -141,6 +141,7 @@ test_*.py
 *.test.tsx
 !backend/tests/
 !backend/tests/**
+!backend/scripts/load_test.py
 !frontend/src/**/*.test.ts
 !frontend/src/**/*.test.tsx
 !frontend/e2e/**/*.spec.ts

@@ -3,7 +3,7 @@ name: qa-engineering-suite
 description: "Quality-gate router and safe dry-run QA scripts for FastAPI + PostgreSQL + React/Vite repositories, tailored to the MPDMS structure_project. Use when planning, running, or evidencing backend, database, frontend, security, or release gates before review, Team Relay submission, or deployment."
 whenToUse: "Use when asked for QA gates, pre-merge checks, baseline verification, release evidence, test strategy, or a quality review of a FastAPI/PostgreSQL/React change in this workspace."
 metadata:
-  version: "0.4.0"
+  version: "0.5.0"
   kind: "dsh-skill-bundle"
   stack: "FastAPI + PostgreSQL + React/CRA (Vite-aware)"
 ---

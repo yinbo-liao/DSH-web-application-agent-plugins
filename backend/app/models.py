@@ -412,6 +412,7 @@ class StructureMasterJointList(MasterJointList):
         Index(create_unique_index_name(__tablename__, 'ndt_sync_status'), 'ndt_sync_status'),
         Index('idx_master_joint_category', 'inspection_category'),
         Index('idx_structure_master_joint_project_draw', 'project_id', 'draw_no'),
+        Index('idx_structure_master_joint_project_id_id', 'project_id', 'id'),
     )
 
 
@@ -434,6 +435,7 @@ class StructureMaterialRegister(MaterialRegister):
         ),
         Index(create_unique_index_name(__tablename__, 'block_no'), 'block_no'),
         Index(create_unique_index_name(__tablename__, 'structure_category'), 'structure_category'),
+        Index('idx_structure_material_project_id_id', 'project_id', 'id'),
     )
 
 
@@ -461,6 +463,7 @@ class StructureFitUpInspection(FitUpInspection):
         Index(create_unique_index_name(__tablename__, 'master_joint'), 'master_joint_id'),
         Index(create_unique_index_name(__tablename__, 'block_no'), 'block_no'),
         Index(create_unique_index_name(__tablename__, 'draw_no', 'page_no'), 'draw_no', 'page_no'),
+        Index('idx_structure_fitup_project_id_id', 'project_id', 'id'),
     )
 
 
@@ -491,6 +494,7 @@ class StructureFinalInspection(FinalInspection):
         Index('idx_final_date', 'final_date'),
         Index('idx_structure_final_project_date', 'project_id', 'final_date'),
         Index('idx_structure_final_result', 'final_result'),
+        Index('idx_structure_final_project_id_id', 'project_id', 'id'),
     )
 
 
@@ -520,6 +524,7 @@ class StructureNDTRequest(NDTRequest):
         Index(create_unique_index_name(__tablename__, 'draw_no', 'page_no', 'joint_no'), 
               'draw_no', 'page_no', 'joint_no'),
         Index(create_unique_index_name(__tablename__, 'block_no'), 'block_no'),
+        Index('idx_structure_ndt_request_project_id_id', 'project_id', 'id'),
     )
 
 
@@ -549,6 +554,7 @@ class StructureNDTStatusRecord(NDTStatusRecord):
         Index(create_unique_index_name(__tablename__, 'ndt_type'), 'ndt_type'),
         Index(create_unique_index_name(__tablename__, 'draw_no', 'page_no'), 'draw_no', 'page_no'),
         Index('idx_structure_ndt_status_project_method', 'project_id', 'ndt_type'),
+        Index('idx_structure_ndt_status_project_id_id', 'project_id', 'id'),
     )
 
 
@@ -574,6 +580,7 @@ class WPSRegister(Base, TimestampMixin, ProjectRelationMixin):
         ),
         Index(create_unique_index_name(__tablename__, 'wps_no'), 'wps_no'),
         Index(create_unique_index_name(__tablename__, 'status'), 'status'),
+        Index('idx_wps_register_project_id_id', 'project_id', 'id'),
     )
 
 
@@ -600,6 +607,7 @@ class WelderRegister(Base, TimestampMixin, ProjectRelationMixin):
         Index(create_unique_index_name(__tablename__, 'welder_no'), 'welder_no'),
         Index(create_unique_index_name(__tablename__, 'status'), 'status'),
         Index(create_unique_index_name(__tablename__, 'validity'), 'validity'),
+        Index('idx_welder_register_project_id_id', 'project_id', 'id'),
     )
 
 
@@ -645,6 +653,7 @@ class NDTTest(Base, TimestampMixin, ProjectRelationMixin):
         Index(create_unique_index_name(__tablename__, 'method'), 'method'),
         Index(create_unique_index_name(__tablename__, 'test_date'), 'test_date'),
         Index(create_unique_index_name(__tablename__, 'result'), 'result'),
+        Index('idx_ndt_tests_project_id_id', 'project_id', 'id'),
     )
 
 

@@ -235,7 +235,9 @@ const AppContent: React.FC = () => {
           <Route path="/user-management" element={
             <ProtectedRoute>
               <Layout>
-                <UserManagement />
+                <AdminRoute>
+                  <UserManagement />
+                </AdminRoute>
               </Layout>
             </ProtectedRoute>
           } />
@@ -243,7 +245,9 @@ const AppContent: React.FC = () => {
           <Route path="/project-management" element={
             <ProtectedRoute>
               <Layout>
-                <ProjectManagement />
+                <AdminRoute>
+                  <ProjectManagement />
+                </AdminRoute>
               </Layout>
             </ProtectedRoute>
           } />
@@ -251,7 +255,9 @@ const AppContent: React.FC = () => {
           <Route path="/audit-logs" element={
             <ProtectedRoute>
               <Layout>
-                <AuditLogs />
+                <AdminRoute>
+                  <AuditLogs />
+                </AdminRoute>
               </Layout>
             </ProtectedRoute>
           } />

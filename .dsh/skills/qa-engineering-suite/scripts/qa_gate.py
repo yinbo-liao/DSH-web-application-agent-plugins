@@ -18,7 +18,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-SUITE_VERSION = "0.4.0"
+SUITE_VERSION = "0.5.0"
 SCRIPT_DIR = Path(__file__).resolve().parent
 REDACT = re.compile(r"sk-[A-Za-z0-9_-]{20,}")
 

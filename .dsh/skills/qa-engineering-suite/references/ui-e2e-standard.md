@@ -52,11 +52,17 @@ Chromium install, artifact upload). `scripts/seed_e2e.py` is idempotent for the 
 and supports `--bulk N` for performance runs; `serve_build.py` has no Node dependencies and
 provides SPA history fallback.
 
-Verified baseline (2026-12-29): 5/5 specs pass against the production build + seeded stack
-(login 3 incl. bad-credential error, authenticated inspection flow 2 incl. reload persistence).
+Verified baseline (2026-12-29): **8/8 specs pass** against the production build + seeded
+stack: login 3, inspection flow 2 (incl. reload persistence), AI assistant 1 (deterministic
+typo scan + findings + fallback notice), permission states 1 (visitor read-only banner, no
+admin nav, `/user-management` redirect), server pagination 1 (with `seed_e2e.py --bulk 60`:
+page 2 shows 11 rows, debounced server search resets to page 1).
 The authenticated run exposed and fixed an `AuthContext` hydration race on full reload
-(`initializeAuth` now hydrates `selectedProject` before clearing `loading`, and
-`/login` + `/verify-token` return `assigned_projects`).
+(`initializeAuth` hydrates `selectedProject` before clearing `loading`; `/login` +
+`/verify-token` return `assigned_projects`), and management routes now use `AdminRoute`.
+Seed defaults create both admin (`e2e@example.test`) and visitor (`e2e-visitor@example.test`);
+set `E2E_VISITOR_EMAIL`/`E2E_VISITOR_PASSWORD` to run permission specs. Specs sign in
+separately, so raise `LOGIN_RATE_LIMIT` (CI uses 1000) for E2E runs.
 
 Node 18–20 is required for CRA/Jest and matches CI; host Node 24 runs the production build and
 Playwright fine, but stalls Jest. Browser installation (`npx playwright install chromium`) needs

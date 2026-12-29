@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File, Body
+from fastapi import APIRouter, Depends, Header, HTTPException, status, Query, UploadFile, File, Body
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, func
@@ -14,6 +14,7 @@ import json
 import pandas as pd
 from datetime import datetime
 from app.database import get_db
+from app.idempotency import idempotent_route
 
 from app.utils.ndt_report_validator import validate_ndt_report_number, is_valid_ndt_report_number, suggest_correction
 
@@ -193,6 +194,12 @@ def get_structure_master_joint_list(
     page_no: Optional[str] = Query(None),
     block_no: Optional[str] = Query(None),
     joint_no: Optional[str] = Query(None),
+    block_no_contains: Optional[str] = Query(None),
+    draw_no_contains: Optional[str] = Query(None),
+    joint_no_contains: Optional[str] = Query(None),
+    inspection_category_contains: Optional[str] = Query(None),
+    fit_up_report_no_contains: Optional[str] = Query(None),
+    final_report_no_contains: Optional[str] = Query(None),
     exclude_with_fitup: bool = Query(False, description="Exclude joints that already have fit-up records"),
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
@@ -221,6 +228,17 @@ def get_structure_master_joint_list(
         query = query.filter(StructureMasterJointList.block_no == block_no)
     if joint_no:
         query = query.filter(StructureMasterJointList.joint_no == joint_no)
+    for field_name, value in (
+        ("block_no", block_no_contains),
+        ("draw_no", draw_no_contains),
+        ("joint_no", joint_no_contains),
+        ("inspection_category", inspection_category_contains),
+        ("fit_up_report_no", fit_up_report_no_contains),
+        ("final_report_no", final_report_no_contains),
+    ):
+        if value:
+            column = getattr(StructureMasterJointList, field_name)
+            query = query.filter(column.ilike(f"%{value}%"))
     
     # Exclude joints that already have fit-up records.
     # A correlated NOT EXISTS keeps this to a single SQL statement regardless
@@ -242,7 +260,7 @@ def get_structure_master_joint_list(
             )
         )
     
-    return query.offset(skip).limit(limit).all()
+    return query.order_by(StructureMasterJointList.id).offset(skip).limit(limit).all()
 
 @router.post("/structure/master-joint-list", response_model=StructureMasterJointSchema)
 def create_structure_master_joint(
@@ -308,11 +326,13 @@ def delete_structure_master_joint(
     return {"message": "Structure master joint deleted successfully"}
 
 @router.post("/structure/master-joint-list/upload")
+@idempotent_route("/api/v1/structure/master-joint-list/upload")
 def upload_structure_master_joint_list(
     project_id: int = Query(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user: UserModel = Depends(require_editor)
+    current_user: UserModel = Depends(require_editor),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     # Verify project access
     project = db.query(ProjectModel).filter(ProjectModel.id == project_id).first()
@@ -497,6 +517,10 @@ def get_structure_material_register(
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000, description="Number of records to return (1-5000)"),
     project_id: Optional[int] = Query(None),
+    piece_mark_no: Optional[str] = Query(None),
+    material_type: Optional[str] = Query(None),
+    heat_no: Optional[str] = Query(None),
+    inspection_status: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
@@ -512,8 +536,26 @@ def get_structure_material_register(
         if current_user.role != 'admin':
             user_project_ids = get_user_project_ids(db, current_user)
             query = query.filter(StructureMaterialRegister.project_id.in_(user_project_ids))
-    
-    return query.offset(skip).limit(limit).all()
+
+    if piece_mark_no:
+        query = query.filter(StructureMaterialRegister.piece_mark_no.ilike(f"%{piece_mark_no}%"))
+    if material_type:
+        query = query.filter(StructureMaterialRegister.material_type.ilike(f"%{material_type}%"))
+    if heat_no:
+        query = query.filter(StructureMaterialRegister.heat_no.ilike(f"%{heat_no}%"))
+    if inspection_status:
+        status_value = inspection_status.strip().lower()
+        if status_value == "accepted":
+            query = query.filter(
+                or_(
+                    StructureMaterialRegister.inspection_status.ilike("accepted"),
+                    StructureMaterialRegister.inspection_status.ilike("inspected"),
+                )
+            )
+        else:
+            query = query.filter(StructureMaterialRegister.inspection_status.ilike(status_value))
+
+    return query.order_by(StructureMaterialRegister.id).offset(skip).limit(limit).all()
 
 @router.post("/structure/material-register", response_model=StructureMaterialRegisterSchema)
 def create_structure_material_register(
@@ -573,11 +615,13 @@ def create_structure_material_register(
             )
 
 @router.post("/structure/material-register/upload")
+@idempotent_route("/api/v1/structure/material-register/upload")
 def upload_structure_material_register(
     project_id: int = Query(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user: UserModel = Depends(require_editor)
+    current_user: UserModel = Depends(require_editor),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     project = db.query(ProjectModel).filter(ProjectModel.id == project_id).first()
     if not project:
@@ -858,7 +902,7 @@ def get_structure_fitup_inspections(
             user_project_ids = get_user_project_ids(db, current_user)
             query = query.filter(StructureFitUpInspection.project_id.in_(user_project_ids))
     
-    return query.offset(skip).limit(limit).all()
+    return query.order_by(StructureFitUpInspection.id).offset(skip).limit(limit).all()
 
 @router.get("/structure/fitup-inspection/filters")
 def get_structure_fitup_filters(
@@ -1297,7 +1341,7 @@ def get_structure_final_inspections(
             user_project_ids = get_user_project_ids(db, current_user)
             query = query.filter(StructureFinalInspection.project_id.in_(user_project_ids))
     
-    final_inspections = query.offset(skip).limit(limit).all()
+    final_inspections = query.order_by(StructureFinalInspection.id).offset(skip).limit(limit).all()
     
     # Add joint information from fit-up records
     for final_inspection in final_inspections:
@@ -1741,7 +1785,7 @@ def get_structure_ndt_requests(
     if status:
         query = query.filter(StructureNDTRequest.status == status)
     
-    return query.offset(skip).limit(limit).all()
+    return query.order_by(StructureNDTRequest.id).offset(skip).limit(limit).all()
 
 @router.post("/structure/ndt-requests", response_model=StructureNDTRequestSchema)
 def create_structure_ndt_request(
@@ -2220,7 +2264,7 @@ def get_structure_ndt_tests(
             query = query.filter(NDTTest.project_id.in_(user_project_ids))
     if final_id:
         query = query.filter(NDTTest.final_id == final_id)
-    return query.offset(skip).limit(min(limit, 500)).all()
+    return query.order_by(NDTTest.id).offset(skip).limit(min(limit, 500)).all()
 
 @router.post("/structure/ndt-tests", response_model=NDTTestSchema)
 def create_structure_ndt_test(
@@ -2407,7 +2451,7 @@ def get_structure_ndt_status_records(
         StructureNDTStatusRecord.ndt_type.isnot(None)
     )
     
-    return q.offset(skip).limit(limit).all()
+    return q.order_by(StructureNDTStatusRecord.id).offset(skip).limit(limit).all()
 
 # Structure NDT Requirements Routes
 @router.get("/structure/ndt-requirements", response_model=List[dict])
@@ -2448,6 +2492,7 @@ def get_wps_register(
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000),
     project_id: Optional[int] = Query(None),
+    job_trade: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
@@ -2462,7 +2507,9 @@ def get_wps_register(
         if current_user.role != 'admin':
             user_project_ids = get_user_project_ids(db, current_user)
             query = query.filter(WPSRegister.project_id.in_(user_project_ids))
-    return query.offset(skip).limit(limit).all()
+    if job_trade:
+        query = query.filter(WPSRegister.job_trade.ilike(job_trade.strip()))
+    return query.order_by(WPSRegister.id).offset(skip).limit(limit).all()
 
 @router.post("/wps-register")
 def create_wps_register(
@@ -2481,11 +2528,13 @@ def create_wps_register(
     return wps
 
 @router.post("/wps-register/upload")
+@idempotent_route("/api/v1/wps-register/upload")
 def upload_wps_register(
     project_id: int = Query(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user: UserModel = Depends(require_admin)
+    current_user: UserModel = Depends(require_admin),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     """Import WPS records from CSV/Excel.
 
@@ -2710,6 +2759,8 @@ def get_welder_register(
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000),
     project_id: Optional[int] = Query(None),
+    qualification: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
@@ -2724,7 +2775,11 @@ def get_welder_register(
         if current_user.role != 'admin':
             user_project_ids = get_user_project_ids(db, current_user)
             query = query.filter(WelderRegister.project_id.in_(user_project_ids))
-    return query.offset(skip).limit(limit).all()
+    if qualification:
+        query = query.filter(WelderRegister.qualification.ilike(qualification.strip()))
+    if status:
+        query = query.filter(WelderRegister.status.ilike(status.strip()))
+    return query.order_by(WelderRegister.id).offset(skip).limit(limit).all()
 
 @router.post("/welder-register")
 def create_welder_register(
@@ -2775,11 +2830,13 @@ def create_welder_register(
     return welder
 
 @router.post("/welder-register/upload")
+@idempotent_route("/api/v1/welder-register/upload")
 def upload_welder_register(
     project_id: int = Query(...),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
-    current_user: UserModel = Depends(require_admin)
+    current_user: UserModel = Depends(require_admin),
+    idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
 ):
     """Import welder records from CSV/Excel.
 

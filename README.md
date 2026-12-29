@@ -10,8 +10,9 @@ A comprehensive digital inspection management system designed for fabrication pr
 > bundle gzip budgets, and durable `Idempotency-Key` retries. See the plugin README and
 > [`docs/performance-baseline.md`](docs/performance-baseline.md) /
 > [`docs/web-development-improvement-plan.md`](docs/web-development-improvement-plan.md).
-> Verified baseline (2026-12-29): full `qa_gate --profile full --run` PASS, 195 backend tests,
-> 63-case offline AI/RAG eval, 5/5 seeded Playwright E2E, bundle and API p95 budgets pass.
+> Verified baseline (2026-12-29): full `qa_gate --profile full --run` PASS, 205 backend tests,
+> 63-case offline AI/RAG eval, 8/8 seeded Playwright E2E (AI assistant, permissions,
+> server pagination), bundle/API/PostgreSQL load and EXPLAIN budgets pass.
 
 ## 🌟 Features
 

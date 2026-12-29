@@ -57,24 +57,83 @@ server (`serve_build.py` provides SPA fallback).
 - `frontend/e2e/login.spec.ts`: 3/3 pass (form, empty-submit validation, bad-credential server error).
 - `frontend/e2e/inspection-flow.spec.ts`: 2/2 pass (authenticated material → fit-up → final
   → NDT screens; selected-project persistence across a full reload).
+- `frontend/e2e/ai-assistant.spec.ts`: 1/1 pass (open assistant panel, deterministic fallback
+  notice, typo-scan answer + findings chip over real HTTP/CORS).
+- `frontend/e2e/permissions.spec.ts`: 1/1 pass (visitor has no admin nav, read-only material
+  register + no Add button, direct `/user-management` redirects to `/projects`).
+- `frontend/e2e/pagination.spec.ts`: 1/1 pass with `--bulk 60` (server page 2 shows 11 rows;
+  debounced server-side piece-mark search resets to page 1 and excludes out-of-page rows).
+- Total: **8/8 Playwright tests pass** against the seeded production build.
 - Local run found and fixed a real bug: `AuthContext.initializeAuth` did not hydrate the
   persisted `selectedProject` before clearing `loading`, and `verify-token` omitted
   `assigned_projects`, so a full page reload bounced authenticated users to `/projects`.
   Both are fixed; `/login` and `/verify-token` now return compact `assigned_projects`.
+  Management routes are now wrapped with the previously-unused `AdminRoute` guard.
+- Seeded accounts: `e2e@example.test` (admin, project member) and
+  `e2e-visitor@example.test` (visitor, project member). Test credentials are test-only and
+  documented in `docs/environments.md`.
 - CI job `e2e` builds with `REACT_APP_API_URL=http://127.0.0.1:8000/api/v1`, starts the
-  backend on a temp SQLite DB, seeds with `scripts/seed_e2e.py`, serves `build/` with
-  `frontend/scripts/serve_build.py`, and runs Playwright (Chromium). Artifacts are
-  uploaded on failure. `deploy` now depends on `e2e` and `perf` as well.
+  backend on a temp SQLite DB with `LOGIN_RATE_LIMIT=1000` (the specs sign in separately),
+  seeds `scripts/seed_e2e.py --bulk 60` (base seed includes one WPS/welder typo for the
+  assistant scan), serves `build/` with `frontend/scripts/serve_build.py`, and runs
+  Playwright (Chromium). Artifacts are uploaded. `deploy` depends on `e2e` and `perf`.
+
+## PostgreSQL EXPLAIN + concurrent load baseline
+
+Validated locally against a temporary PostgreSQL 18 cluster (migration head, 2,001 master
+joints + 2,001 materials from `seed_e2e.py --allow-postgres-test --bulk 2000`):
+
+- `scripts/postgres_explain.py` — `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` on four hot
+  queries; verifies all nine `(project_id, id)` pagination indexes exist (migration
+  `f5a6b7c8d9e0`), enforces per-query execution budgets, and rejects sequential scans on the
+  ordered master/material page and unique-lookup queries:
+  master page 0.13 ms, material page 0.51 ms, unique lookup 0.07 ms, accepted-final count
+  0.11 ms (indexes used, no seq scans). Report: `artifacts/qa/postgres-explain-report.json`.
+- `scripts/load_test.py` — concurrent mixed read workload (health/projects/master/material/
+  data-quality/deterministic assistant), 4 workers × 100 requests, zero-error requirement and
+  concurrent-load p95 budgets (500/1000/1000/1000/2000/3000 ms): **PASS**, 32.56 req/s,
+  p95 104 / 154 / 291 / 314 / 149 / 439 ms respectively. Report:
+  `artifacts/qa/load-test-report.json`.
+- CI job `postgres-perf` runs PostgreSQL 16, `alembic upgrade head`, Postgres seeding, the
+  load smoke and the EXPLAIN gate, and uploads both reports. `deploy` depends on it.
+- Compatibility fix: SQLAlchemy 2.1 maps bare `postgresql://` to psycopg v3, while the repo
+  installs `psycopg2-binary`; `app/database.py::normalize_database_url` now binds bare
+  PostgreSQL URLs to `postgresql+psycopg2://` (scripts normalize their own URL too).
+- Full `pg_stat_statements`/production-size dataset load testing remains a follow-up; this
+  gate proves indexed plans, migration indexes, and zero-error behavior under concurrency.
 
 ## Server pagination / database notes
 
 - Backend list endpoints support `skip`/`limit` (default `limit=1000`, max 5000; pinned in
-  `tests/test_openapi_contract.py`). `MaterialRegister` already uses server page size via
-  `getMaterialRegister(projectId, { skip, limit })`; other large screens still request the
-  default limit and have no UI pagination — follow-up in Phase 3 UX.
-- Performance indexes are owned by migration `b1f2c3d4e5f6`; `EXPLAIN (ANALYZE)` and
-  `pg_stat_statements` on PostgreSQL are still required before claiming DB p95 budgets.
-  The SQLite smoke run is not a substitute for PostgreSQL query plans.
+  `tests/test_openapi_contract.py`), deterministic `ORDER BY id`, and `(project_id, id)`
+  indexes (migration `f5a6b7c8d9e0`).
+- UI server pagination is implemented on:
+  - `MaterialRegister` and `masterjointlist` via `EditableTable.serverPagination` with
+    debounced server-side filters (`piece_mark_no`, `material_type`, `heat_no`,
+    `inspection_status`; master-joint `*_contains` filters) and export-all paging.
+  - `WPSRegister` and `WelderRegister` via the shared `ServerPager`; their tabs now filter
+    server-side (`job_trade`, `qualification`, `status`) with rows-per-page selection.
+- `NDTStatus` keeps its existing client-side pager over merged records; `StructureFitUpInspection`,
+  `StructureFinalInspection`, and `NDTRequests` still merge several endpoints client-side and
+  remain Phase 3 UX follow-ups.
+- Backend regression tests cover filters, stable ordering, tab filters, and legacy
+  `inspected` material status (`tests/test_list_filters.py`).
+- `EXPLAIN (ANALYZE)`/`pg_stat_statements` on production-size PostgreSQL data remains a
+  follow-up beyond the seeded gate above.
+
+## Idempotent retries on uploads and NDT sync
+
+- `app/idempotency.py` now exposes `@idempotent_route` (hashes project + filename +
+  content-type + SHA-256 of file bytes; rewinds the upload for the route) and
+  `begin/finish/abort_idempotent` primitives for inline handlers.
+- Covered write flows: master-joint upload, material upload, WPS upload, welder upload, NDT
+  sync joint/project/all endpoints (including `/sync/{project_id}` and `/auto-sync` aliases,
+  which share the project-sync idempotency path). Replays return `Idempotent-Replayed: true`;
+  different payload same key → 409; invalid key → 422; failed handlers release reservation.
+- Found and fixed route ordering bug: `/ndt-sync/sync/all` was shadowed by
+  `/ndt-sync/sync/{project_id}` and returned 422; the static `/sync/all` route is declared
+  before the dynamic alias now.
+- Tests: `tests/test_idempotency_flows.py` (replay/conflict/retry/permission order/all).
 
 ## RAG retrieval decision (pgvector / hybrid)
 

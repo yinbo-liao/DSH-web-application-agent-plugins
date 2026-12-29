@@ -3,6 +3,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from datetime import timedelta
 from typing import List
+import os
 import time
 import logging
 from app.database import get_db
@@ -27,18 +28,32 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Simple in-memory rate limiter for login endpoints
+# Simple in-memory rate limiter for login endpoints.
 _login_attempts: dict[str, list[float]] = {}
-_MAX_LOGIN_ATTEMPTS = 5
-_LOGIN_WINDOW = 60  # seconds
+_DEFAULT_LOGIN_RATE_LIMIT = 5
+_DEFAULT_LOGIN_WINDOW = 60  # seconds
+
+
+def _login_rate_limit() -> int:
+    try:
+        return max(1, int(os.getenv("LOGIN_RATE_LIMIT", str(_DEFAULT_LOGIN_RATE_LIMIT))))
+    except (TypeError, ValueError):
+        return _DEFAULT_LOGIN_RATE_LIMIT
+
+
+def _login_window() -> int:
+    try:
+        return max(1, int(os.getenv("LOGIN_RATE_WINDOW_SECONDS", str(_DEFAULT_LOGIN_WINDOW))))
+    except (TypeError, ValueError):
+        return _DEFAULT_LOGIN_WINDOW
 
 
 def _check_rate_limit(client_ip: str) -> bool:
     now = time.time()
-    window_start = now - _LOGIN_WINDOW
+    window_start = now - _login_window()
     attempts = [t for t in _login_attempts.get(client_ip, []) if t > window_start]
     _login_attempts[client_ip] = attempts
-    return len(attempts) < _MAX_LOGIN_ATTEMPTS
+    return len(attempts) < _login_rate_limit()
 
 
 def _record_login_attempt(client_ip: str):
@@ -112,7 +127,7 @@ def login_for_access_token(
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many login attempts. Please try again later.",
-            headers={"Retry-After": str(_LOGIN_WINDOW)},
+            headers={"Retry-After": str(_login_window())},
         )
     _record_login_attempt(client_ip)
 
@@ -142,7 +157,7 @@ def login(request: Request, login_data: LoginRequest, db: Session = Depends(get_
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many login attempts. Please try again later.",
-            headers={"Retry-After": str(_LOGIN_WINDOW)},
+            headers={"Retry-After": str(_login_window())},
         )
     _record_login_attempt(client_ip)
 
