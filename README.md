@@ -4,15 +4,21 @@ A comprehensive digital inspection management system designed for fabrication pr
 
 > **DSH web-application agent plugin suite.** The `qa-engineering-suite` DSH skill/plugin lives in
 > [`dsh-plugins/qa-engineering-suite/`](dsh-plugins/qa-engineering-suite/) (installed copy under
-> `.dsh/skills/qa-engineering-suite/`, packaged as `qa-engineering-suite.zip`; build/install with
-> `python build_dsh_plugin.py --install <project>`). It covers security/reliability review, UX and
-> performance budgets, RAG-memory evaluation, seeded Playwright E2E, API performance smoke,
-> bundle gzip budgets, and durable `Idempotency-Key` retries. See the plugin README and
+> `.dsh/skills/qa-engineering-suite/`, deterministic package `qa-engineering-suite.zip` +
+> `.sha256`; build/install with `python build_dsh_plugin.py --install <project>`). v0.6 adds a
+> real installable Cordis plugin in
+> [`dsh-plugins/dsh-qa-engineering-suite/`](dsh-plugins/dsh-qa-engineering-suite/) (embedded
+> skill + prompt section + five side-effect-free tools), project profiles/adapters
+> (`.qa-suite.yml`, `--init`, `--doctor`), schema-versioned evidence with required-dimension
+> verdict enforcement, and stricter redaction/environment defaults. It covers
+> security/reliability review, UX and performance budgets, RAG-memory evaluation, seeded
+> Playwright E2E, API/PostgreSQL performance gates, bundle gzip budgets, and durable
+> `Idempotency-Key` retries. See the plugin READMEs and
 > [`docs/performance-baseline.md`](docs/performance-baseline.md) /
 > [`docs/web-development-improvement-plan.md`](docs/web-development-improvement-plan.md).
-> Verified baseline (2026-12-29): full `qa_gate --profile full --run` PASS, 205 backend tests,
-> 63-case offline AI/RAG eval, 8/8 seeded Playwright E2E (AI assistant, permissions,
-> server pagination), bundle/API/PostgreSQL load and EXPLAIN budgets pass.
+> Verified baseline (2026-12-30): full `qa_gate --profile full --run` PASS, 205 backend tests,
+> 12 QA-script self-tests + 15 plugin stub tests + real Cordis integration, 63-case offline
+> AI/RAG eval, 8/8 seeded Playwright E2E, bundle/API/PostgreSQL load and EXPLAIN budgets pass.
 
 ## 🌟 Features
 

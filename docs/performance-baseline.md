@@ -135,6 +135,33 @@ joints + 2,001 materials from `seed_e2e.py --allow-postgres-test --bulk 2000`):
   before the dynamic alias now.
 - Tests: `tests/test_idempotency_flows.py` (replay/conflict/retry/permission order/all).
 
+## QA suite v0.6 pluginization baseline (2026-12-30)
+
+- **Skill bundle v0.6.0**: profile/adapter engine (`scripts/qa_profile.py`,
+  `schemas/qa-suite-profile.schema.json`, `schemas/qa-evidence.schema.json`), `qa_gate.py --init`
+  / `--doctor`, project `.qa-suite.yml`, schema-versioned `qa-evidence-v1` reports with git
+  metadata + SHA-256 evidence logs, minimal environment allowlist, command/output redaction and
+  200k-char log cap. `render_report.py` enforces required dimensions (missing/not_run →
+  `CONDITIONAL`, failing required → `FAIL`). Deterministic zip + `.sha256`; `.gitattributes`
+  pins LF for bundle files.
+- **Cordis plugin v0.6.0**: `dsh-plugins/dsh-qa-engineering-suite/` (package.json +
+  `cordis.patch.yml`, built `lib/`, synced `skill/`, `templates/`, `checksums.json` 54 files). Registers the
+  embedded `qa-engineering-suite` skill via `ctx.skills.register`, prompt section, and five
+  side-effect-free tools: `qa_stack_snapshot`, `qa_gate_plan`, `qa_profile_review`,
+  `qa_evidence_read`, `qa_report_render`.
+- **Verification**: 12 Python self-tests (redaction, env allowlist, adapters/init/doctor,
+  dry-run, gate evidence, required-dimension policy, custom input) pass; 15 Cordis plugin stub
+  tests pass; real Cordis + dsh-tools + dsh-system-prompt + dsh-skill integration test passes
+  locally (skill listed/loaded, prompt section, tool execution). Zip sha256:
+  `7255dd88f904b3702dab6f59391137fcd53666c6a288e41a9a37a43710c1c1e0` (deterministic rebuild
+  hash match; LF-pinned files, test caches excluded).
+- **CI**: new `qa-plugin-tests` job (Python self-tests, Node 24 stub tests, deterministic
+  rebuild + `git diff --exit-code` drift check); `deploy` depends on it.
+- **Current scope limits**: tools are planning/analysis only and do not execute or verify
+  logs; expected adapters are FastAPI/React, FastAPI, Django, Express, Next, Vue and generic
+  with editable profile commands; production-size PostgreSQL/load, DAST/SBOM, and live RAG
+  evaluation remain v0.7+ follow-ups.
+
 ## RAG retrieval decision (pgvector / hybrid)
 
 The 63-case offline golden set scores **recall@k = 1.0**, citation accuracy 1.0,

@@ -1,0 +1,17 @@
+# dsh-qa-engineering-suite bundle layer.
+#
+# Installing the package puts the code and embedded skill on disk; this layer
+# composes it into a profile. Config is validated by the plugin's schemastery
+# schema at load time.
+- insert:
+    - id: qa-engineering-suite
+      name: dsh-qa-engineering-suite
+      config:
+        prompt: true
+        embeddedSkill: true
+        stackSnapshot: true
+        gatePlan: true
+        profileReview: true
+        evidenceRead: true
+        reportRender: true
+        defaultProfile: quick

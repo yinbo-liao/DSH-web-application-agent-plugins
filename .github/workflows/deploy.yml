@@ -103,6 +103,40 @@ jobs:
           CI: "true"
         run: npm test -- --watchAll=false
 
+  qa-plugin-tests:
+    # QA Engineering Suite v0.6: Python self-tests, Cordis plugin stub tests and
+    # generated-artifact (skill sync / checksums / deterministic zip) drift check.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: QA suite Python self-tests
+        run: |
+          python -m unittest discover -s dsh-plugins/qa-engineering-suite/tests -p 'test_*.py' -v
+
+      - name: Cordis plugin stub tests
+        working-directory: dsh-plugins/dsh-qa-engineering-suite
+        run: |
+          node --import ./tests/support/stub-register.mjs --test tests/model.test.mjs tests/plugin.test.mjs
+
+      - name: Validate and rebuild skill/plugin artifacts deterministically
+        run: |
+          python build_dsh_plugin.py --check-only
+          python build_dsh_plugin.py
+          git diff --exit-code -- \
+            qa-engineering-suite.zip \
+            qa-engineering-suite.zip.sha256 \
+            dsh-plugins/dsh-qa-engineering-suite/skill \
+            dsh-plugins/dsh-qa-engineering-suite/checksums.json
+
   e2e:
     # Production CRA build + seeded SQLite backend, exercised by Playwright
     # (login + authenticated structure inspection flow) on real HTTP/CORS.
@@ -393,7 +427,7 @@ jobs:
   deploy:
     # Manual-only. Configure repository variables DEPLOY_PATH, DEPLOY_REPO_URL, APP_DOMAIN.
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
-    needs: [build-and-test, e2e, perf, postgres-perf, migrations, security]
+    needs: [build-and-test, qa-plugin-tests, e2e, perf, postgres-perf, migrations, security]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yinbo-liao/DSH-web-application-agent-plugins/schemas/qa-suite-profile.schema.json",
+  "title": "QA Engineering Suite project profile",
+  "type": "object",
+  "required": ["version", "adapter", "checks", "profiles"],
+  "properties": {
+    "version": { "const": 1 },
+    "adapter": {
+      "enum": ["fastapi-react", "fastapi", "django", "express", "next", "vue", "generic"]
+    },
+    "project": { "type": "string" },
+    "runtime": {
+      "type": "object",
+      "properties": {
+        "pythonCandidates": { "type": "array", "items": { "type": "string" } },
+        "env": {
+          "type": "object",
+          "properties": {
+            "passThrough": { "type": "array", "items": { "type": "string" } },
+            "set": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean", "null"] } }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "checks": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "type": "object",
+        "required": ["title", "dimension"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1 },
+          "dimension": {
+            "enum": ["Functional", "Security", "Reliability", "UX", "RAG Memory", "Performance"]
+          },
+          "command": {
+            "oneOf": [
+              { "type": "array", "minItems": 1, "items": { "type": "string" } },
+              { "type": "null" }
+            ]
+          },
+          "cwd": { "type": "string" },
+          "required": { "type": "boolean" },
+          "env": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } },
+          "allowNetwork": { "type": "boolean" },
+          "requiresFlag": { "enum": ["network", "e2e"] },
+          "timeoutSeconds": { "type": "number", "minimum": 1 },
+          "when": {
+            "type": "object",
+            "properties": {
+              "pathExists": { "type": "string" },
+              "pathExistsAll": { "type": "array", "items": { "type": "string" } },
+              "pathExistsAny": { "type": "array", "items": { "type": "string" } },
+              "commandExists": { "type": "string" },
+              "nodeMajorIn": { "type": "array", "items": { "type": "integer" } }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "profiles": {
+      "type": "object",
+      "required": ["quick", "full", "security", "rag"],
+      "additionalProperties": {
+        "type": "object",
+        "required": ["checks", "requiredDimensions"],
+        "properties": {
+          "checks": { "type": "array", "items": { "type": "string" } },
+          "requiredDimensions": {
+            "type": "array",
+            "items": { "enum": ["Functional", "Security", "Reliability", "UX", "RAG Memory", "Performance"] }
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

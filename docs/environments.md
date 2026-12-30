@@ -239,3 +239,21 @@ CI=true npm test -- --watchAll=false
 docker compose -f docker-compose.yml config --quiet
 docker compose -f deploy/docker-compose.yml config --quiet
 ```
+
+## QA suite profile and Cordis plugin (v0.6)
+
+```powershell
+# project profile (JSON-compatible YAML; PyYAML optional)
+python dsh-plugins/qa-engineering-suite/scripts/qa_gate.py --root . --init
+python dsh-plugins/qa-engineering-suite/scripts/qa_gate.py --root . --doctor
+python dsh-plugins/qa-engineering-suite/scripts/qa_gate.py --root . --profile quick --run
+
+# install the real DSH Cordis plugin locally (package lives in a repo subdirectory)
+dsh plugin --profile web add file:C:/path/to/structure_project/dsh-plugins/dsh-qa-engineering-suite
+```
+
+`qa_gate` no longer inherits the full operator environment: only a cross-platform allowlist,
+`runtime.env.passThrough`, `runtime.env.set` and check-level `env` values reach checks. E2E
+variables (`E2E_EMAIL`, `E2E_PASSWORD`, `E2E_VISITOR_EMAIL`, `E2E_VISITOR_PASSWORD`,
+`E2E_BASE_URL`) are in the default pass-through list. Evidence reports are
+`qa-evidence-v1` and required dimensions are enforced by `render_report.py`.

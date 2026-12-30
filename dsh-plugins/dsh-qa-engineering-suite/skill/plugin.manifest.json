@@ -1,0 +1,56 @@
+{
+  "name": "qa-engineering-suite",
+  "version": "0.6.0",
+  "description": "End-to-end QA, security, reliability, UX, RAG memory and performance skill suite for FastAPI + PostgreSQL + React/Vite projects (tailored to structure_project).",
+  "kind": "dsh-skill-bundle",
+  "entrypoint": "SKILL.md",
+  "license": "MIT",
+  "compatibility": {
+    "dsh": ">=0.2.0 <0.3.0",
+    "skillDiscoveryRoots": [
+      "<project>/.dsh/skills",
+      "<project>/.agents/skills",
+      "~/.dsh/skills",
+      "~/.agents/skills"
+    ]
+  },
+  "note": "DSH does not read plugin.manifest.json as a loadable plugin entrypoint. This file is informational metadata for packaging; DSH activates the bundle through SKILL.md in a scanned skills root. A true DSH plugin bundle requires package.json (dsh.bundle.patch) and cordis.patch.yml.",
+  "scripts": {
+    "quality_gate": "scripts/qa_gate.py",
+    "stack_check": "scripts/check_stack.py",
+    "secret_scan": "scripts/scan_secrets.py",
+    "rag_readiness": "scripts/rag_eval_readiness.py",
+    "test_matrix": "scripts/generate_test_matrix.py",
+    "seed_data": "scripts/seed_postgres_rules.py",
+    "render_report": "scripts/render_report.py",
+    "profile": "scripts/qa_profile.py",
+    "cordis_plugin": "../dsh-qa-engineering-suite",
+    "wrappers": ["scripts/qa_gate.sh", "scripts/qa_gate.ps1"]
+  },
+  "references": [
+    "references/backend-fastapi.md",
+    "references/postgresql.md",
+    "references/frontend-react.md",
+    "references/security-reliability.md",
+    "references/rag-memory-evaluation.md",
+    "references/ux-performance-budget.md",
+    "references/api-test-standard.md",
+    "references/ui-e2e-standard.md",
+    "references/security-evidence.md",
+    "references/project-profile.md"
+  ],
+  "schemas": [
+    "schemas/qa-suite-profile.schema.json",
+    "schemas/qa-evidence.schema.json"
+  ],
+  "artifacts": [
+    "artifacts/qa/test-matrix.json",
+    "artifacts/qa/test-checklist.md",
+    "artifacts/qa/seed-data.sql",
+    "artifacts/qa/quality-gate-report.html",
+    "artifacts/qa/quality-gate-report.json",
+    ".qa-evidence/<run>/report.json"
+  ],
+  "defaultMode": "dry-run",
+  "requiresNetworkByDefault": false
+}

@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "adapter": "generic",
+  "project": "my-web-app",
+  "runtime": {
+    "pythonCandidates": [
+      ".venv/Scripts/python.exe",
+      ".venv/bin/python",
+      "python3",
+      "python"
+    ],
+    "env": {
+      "passThrough": [
+        "E2E_EMAIL",
+        "E2E_PASSWORD",
+        "E2E_BASE_URL"
+      ],
+      "set": {}
+    }
+  },
+  "checks": {
+    "stack-check": {
+      "title": "Stack detector (read-only)",
+      "dimension": "Functional",
+      "command": [
+        "{suite_python}",
+        "{scripts}/check_stack.py",
+        "--root",
+        "{root}",
+        "--json"
+      ],
+      "cwd": ".",
+      "required": false,
+      "env": {},
+      "timeoutSeconds": 60
+    },
+    "secret-scan": {
+      "title": "Secret scan (redacted)",
+      "dimension": "Security",
+      "command": [
+        "{suite_python}",
+        "{scripts}/scan_secrets.py",
+        "--root",
+        "{root}",
+        "--json"
+      ],
+      "cwd": ".",
+      "required": true,
+      "env": {},
+      "timeoutSeconds": 120
+    },
+    "backend-tests": {
+      "title": "Backend test suite",
+      "dimension": "Functional",
+      "command": [
+        "npm",
+        "test"
+      ],
+      "cwd": ".",
+      "required": true,
+      "env": {},
+      "when": {
+        "pathExists": "package.json"
+      }
+    },
+    "frontend-typecheck": {
+      "title": "Frontend TypeScript check",
+      "dimension": "UX",
+      "command": [
+        "npx",
+        "tsc",
+        "--noEmit"
+      ],
+      "cwd": ".",
+      "required": true,
+      "env": {},
+      "when": {
+        "pathExists": "tsconfig.json",
+        "pathExistsAll": [
+          "node_modules"
+        ]
+      }
+    }
+  },
+  "profiles": {
+    "quick": {
+      "checks": [
+        "stack-check",
+        "secret-scan",
+        "backend-tests",
+        "frontend-typecheck"
+      ],
+      "requiredDimensions": [
+        "Functional",
+        "Security",
+        "UX"
+      ]
+    },
+    "full": {
+      "checks": [
+        "stack-check",
+        "secret-scan",
+        "backend-tests",
+        "frontend-typecheck"
+      ],
+      "requiredDimensions": [
+        "Functional",
+        "Security",
+        "Reliability",
+        "UX",
+        "RAG Memory",
+        "Performance"
+      ]
+    },
+    "security": {
+      "checks": [
+        "stack-check",
+        "secret-scan"
+      ],
+      "requiredDimensions": [
+        "Security"
+      ]
+    },
+    "e2e": {
+      "checks": [
+        "stack-check",
+        "secret-scan",
+        "frontend-typecheck"
+      ],
+      "requiredDimensions": [
+        "UX"
+      ]
+    },
+    "rag": {
+      "checks": [
+        "stack-check",
+        "secret-scan"
+      ],
+      "requiredDimensions": [
+        "RAG Memory"
+      ]
+    }
+  }
+}

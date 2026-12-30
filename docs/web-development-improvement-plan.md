@@ -271,7 +271,22 @@ add PostgreSQL `pg_stat_statements`/production-size load testing; extend idempot
 remaining JSON/NDT write routes and upload flows outside the registers; CI `frontend-unit`
 still requires Node 18–20.
 
-## 13. Non-goals
+## 13. v0.6 pluginization execution log (2026-12-30)
+
+| Item | Change | Verification |
+|---|---|---|
+| 13.1 Real DSH Cordis plugin | Added `dsh-plugins/dsh-qa-engineering-suite` (`package.json`, `cordis.patch.yml`, TypeScript `src/`, built `lib/`, embedded `skill/`, docs, `checksums.json`). It injects `tools`/`systemPrompt`, optionally injects `skills`, registers the embedded `qa-engineering-suite` skill + prompt section + five deterministic tools (`qa_stack_snapshot`, `qa_gate_plan`, `qa_profile_review`, `qa_evidence_read`, `qa_report_render`). | 15 stub tests pass (`node --import ./tests/support/stub-register.mjs --test ...`); real integration test with Cordis + dsh-tools + dsh-system-prompt + dsh-skill passes (skill listed/loaded, tools execute). |
+| 13.2 Project profile + adapters | Added `scripts/qa_profile.py`, `.qa-suite.yml` (JSON-compatible YAML), `qa_gate.py --init/--doctor/--profile-file`, adapter detection (`fastapi-react`, `fastapi`, `django`, `express`, `next`, `vue`, `generic`), token placeholders, per-check `when`/flag conditions, JSON schemas (`schemas/`), and `references/project-profile.md`. | 12 Python self-tests pass; repo `.qa-suite.yml` doctor OK (fastapi-react); full gate profile runs with the same expected checks. |
+| 13.3 Evidence policy + safety defaults | Evidence reports now carry `schemaVersion: qa-evidence-v1`, profile source/hash, git commit/dirty, per-check dimension/timing, SHA-256 log hashes; `render_report.py` and `qa_evidence_read` enforce required dimensions (missing → CONDITIONAL, failing → FAIL). Gate uses minimal environment allowlist, expanded redaction (including echoed commands), 200k-char log cap, per-check timeout; deterministic zip + `.sha256` and `.gitattributes` LF pinning. | Python tests cover redaction, env inheritance denial, dry-run, hashed logs, required-dimension CONDITIONAL/FAIL/PASS; deterministic rebuild verified. |
+| 13.4 Plugin CI/self-tests | Added `qa-plugin-tests` CI job (Python self-tests, Node 24 stub tests, deterministic `build_dsh_plugin.py` rebuild + `git diff --exit-code` drift check); `deploy` now depends on it. Updated skill/plugin READMEs and scripts version to 0.6.0. | Local equivalent commands pass; CI job added to `.github/workflows/deploy.yml`. |
+
+**Remaining for v0.7+:** sandbox/containerized gate execution and signed evidence provenance;
+broader adapter test coverage on real Django/Express/Next/Vue samples; Lighthouse/axe/visual
+regression, k6/Locust production-size load and `pg_stat_statements`; SAST/DAST/SBOM/image scans;
+Redis-backed distributed rate limits; live/opt-in RAG evaluation, long-session memory and online
+feedback loop; NDTStatus/fitup/final merged-screen server pagination; idempotency race tests.
+
+## 14. Non-goals
 
 - No framework migration (CRA → Vite, MUI → another system) in these phases.
 - No change to the inspection domain model or workflow.

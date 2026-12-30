@@ -3,9 +3,9 @@ name: qa-engineering-suite
 description: "Quality-gate router and safe dry-run QA scripts for FastAPI + PostgreSQL + React/Vite repositories, tailored to the MPDMS structure_project. Use when planning, running, or evidencing backend, database, frontend, security, or release gates before review, Team Relay submission, or deployment."
 whenToUse: "Use when asked for QA gates, pre-merge checks, baseline verification, release evidence, test strategy, or a quality review of a FastAPI/PostgreSQL/React change in this workspace."
 metadata:
-  version: "0.5.0"
-  kind: "dsh-skill-bundle"
-  stack: "FastAPI + PostgreSQL + React/CRA (Vite-aware)"
+  version: "0.6.0"
+  kind: "dsh-skill-bundle + cordis-plugin-source"
+  stack: "FastAPI/Django/Express/Next/Vue + PostgreSQL/SQLite + React/Vite (adapter-driven)"
 ---
 
 # QA Engineering Suite
@@ -13,10 +13,20 @@ metadata:
 A routing skill plus read-only/safe-dry-run QA automation for the MPDMS stack in
 `structure_project` (FastAPI + SQLAlchemy/Alembic + PostgreSQL + React/CRA + MUI + Playwright).
 
-This bundle is a **DSH skill** (`SKILL.md` directory bundle), not a `plugin.manifest.json`
-plugin. DSH discovers it when the `qa-engineering-suite/` folder is placed under
-`<project>/.dsh/skills/`, `<project>/.agents/skills/`, or `~/.dsh/skills/`
-(`plugin.manifest.json` is informational metadata only).
+This repository ships two distributions of the same content:
+
+1. **DSH skill bundle** (`qa-engineering-suite.zip` / `.dsh/skills/qa-engineering-suite/`).
+   DSH discovers it when the folder is placed under `<project>/.dsh/skills/`,
+   `<project>/.agents/skills/`, or `~/.dsh/skills/` (`plugin.manifest.json` is informational
+   metadata only).
+2. **Cordis plugin** (`dsh-plugins/dsh-qa-engineering-suite/`, v0.6.0): an installable DSH
+   bundle (`package.json` + `cordis.patch.yml`) that registers this skill via
+   `ctx.skills.register(...)`, adds a concise system-prompt section and exposes five
+   side-effect-free planning/evidence tools. Install it with
+   `dsh plugin --profile web add file:<repo>/dsh-plugins/dsh-qa-engineering-suite`.
+
+Scripts and references still execute through the host shell/approvals; read-only tools never
+read files, execute commands or call the network.
 
 ## Operating rules (non-negotiable)
 
@@ -39,6 +49,7 @@ plugin. DSH discovers it when the `qa-engineering-suite/` folder is placed under
 
 | Need | Read | Run |
 |---|---|---|
+| Project profile / stack adapter / doctor | `references/project-profile.md` | `qa_gate.py --init`, `--doctor`; `.qa-suite.yml` |
 | Backend/FastAPI tests, syntax, coverage, authz, OpenAPI contract | `references/backend-fastapi.md` | `python scripts/qa_gate.py --profile quick` then `--run` |
 | PostgreSQL/Alembic migrations, constraints, indexes, Compose DB wiring | `references/postgresql.md` | `python scripts/qa_gate.py --profile full --run` (Postgres Docker/migrations optional) |
 | React/CRA/Vite build, typecheck, Jest, axe, Playwright, bundle checks | `references/frontend-react.md` | `python scripts/qa_gate.py --profile full --run` |
@@ -58,18 +69,23 @@ plugin. DSH discovers it when the `qa-engineering-suite/` folder is placed under
 
 | Script | Purpose |
 |---|---|
-| `scripts/qa_gate.py` | Dry-run-by-default gate orchestrator. `--profile quick\|full\|security\|e2e\|rag`, `--root <repo>`, `--run`, `--json`, `--include-network`, `--include-e2e`, `--evidence-dir`. Writes `report.json` + `report.md` + per-check logs. |
+| `scripts/qa_gate.py` | Profile-driven, dry-run-by-default gate orchestrator (v0.6). `--profile quick\|full\|security\|e2e\|rag`, `--root <repo>`, `--profile-file`, `--init [--force]`, `--doctor`, `--run`, `--json`, `--include-network`, `--include-e2e`, `--evidence-dir`, `--timeout`. Writes schema-versioned `report.json` + `report.md` + per-check logs with SHA-256 hashes. |
+| `scripts/qa_profile.py` | Project profile loader/validator (`schemas/qa-suite-profile.schema.json`), adapter detection (`fastapi-react`, `fastapi`, `django`, `express`, `next`, `vue`, `generic`), token resolution, minimal environment allowlist and output redaction helpers. |
 | `scripts/check_stack.py` | Read-only stack detector: Python/FastAPI/Alembic, PostgreSQL Compose env, React CRA vs Vite, Node engine, CI workflows, DSH skill roots. |
 | `scripts/scan_secrets.py` | Read-only secret scan of tracked/untracked project files with redacted output; flags `.env` files and key-shaped tokens. |
 | `scripts/rag_eval_readiness.py` | Read-only RAG/memory eval readiness: golden-set size/ACL/prompt-injection cases, eval metrics, cross-project & memory isolation tests, CI wiring, `AI_ALLOW_MOCK` risk. |
 | `scripts/generate_test_matrix.py` | Deterministic test matrix + checklist from a markdown/JSON feature spec; writes `artifacts/qa/test-matrix.json` + `test-checklist.md`. |
 | `scripts/seed_postgres_rules.py` | Dry-run-only PostgreSQL seed SQL skeleton; refuses production-looking DB URLs; never executes SQL. |
-| `scripts/render_report.py` | Safe HTML/JSON quality-gate report from gate evidence or custom results; computes PASS/CONDITIONAL/FAIL; escapes output. |
+| `scripts/render_report.py` | Safe HTML/JSON quality-gate report from gate evidence or custom results; enforces required dimensions (failing required dimension → FAIL; missing/not_run → CONDITIONAL); escapes output. `--require-dimensions` overrides the profile list. |
 | `scripts/qa_gate.sh` / `.ps1` | Thin wrappers around `qa_gate.py`. |
 
 Typical flow:
 
 ```powershell
+# 0. Create/validate the project profile (.qa-suite.yml, JSON-compatible YAML)
+python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --root . --init
+python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --root . --doctor
+
 # 1. Inspect what the suite sees
 python dsh-plugins\qa-engineering-suite\scripts\check_stack.py --json
 
@@ -82,6 +98,9 @@ python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --profile quick --run
 # 4. Full local-gate pass (no network / no e2e)
 python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --profile full --run
 ```
+
+New projects should edit `.qa-suite.yml` after `--init`: replace detected placeholder commands
+with the project's real test/build/lint commands and keep `requiredDimensions` honest.
 
 Read the generated `report.json` path from stdout (default `.qa-evidence/<utc-timestamp>/`).
 
@@ -125,8 +144,10 @@ Read the generated `report.json` path from stdout (default `.qa-evidence/<utc-ti
 ## Limitations
 
 - The suite is a local **evidence producer**, not an OS security boundary or CI replacement.
-- The original snippet's `plugin.manifest.json` entrypoint is not a DSH plugin contract; a true
-  DSH plugin would be an npm/Cordis bundle (`package.json` with `dsh.bundle.patch` +
-  `cordis.patch.yml`) like `dsh-fullstack-engineer`. See `README.md` for the recommended path.
-- Static gate lists can drift from the repo; run `check_stack.py` and update references when
-  the stack or CI changes.
+  Execution isolation/sandboxing still belongs to DSH approvals and CI containers.
+- The Cordis plugin's five tools are deterministic and side-effect-free; they plan and validate
+  evidence but do not execute commands, read the repository or verify logs independently.
+- Static gate lists can drift from the repo; run `--doctor`/`check_stack.py` and update the
+  profile/references when the stack or CI changes.
+- Required-dimension enforcement downgrades missing measurements to `CONDITIONAL`; it does not
+  fabricate evidence. A coordinator/CI must independently verify logs when that matters.

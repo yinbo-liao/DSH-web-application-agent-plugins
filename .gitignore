@@ -142,6 +142,10 @@ test_*.py
 !backend/tests/
 !backend/tests/**
 !backend/scripts/load_test.py
+!dsh-plugins/qa-engineering-suite/tests/
+!dsh-plugins/qa-engineering-suite/tests/**
+!dsh-plugins/dsh-qa-engineering-suite/skill/tests/
+!dsh-plugins/dsh-qa-engineering-suite/skill/tests/**
 !frontend/src/**/*.test.ts
 !frontend/src/**/*.test.tsx
 !frontend/e2e/**/*.spec.ts

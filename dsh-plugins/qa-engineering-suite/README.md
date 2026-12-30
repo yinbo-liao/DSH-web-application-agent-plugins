@@ -9,7 +9,7 @@ Playwright, CI workflow) and DSH's actual extension contracts.
 ## What is inside
 
 ```text
-qa-engineering-suite/          # v0.5.0 — aligned with the QA suite brief
+qa-engineering-suite/          # v0.6.0 — skill bundle (also embedded in Cordis plugin)
 ├── SKILL.md                    # DSH skill entrypoint (real, discoverable)
 ├── plugin.manifest.json        # informational metadata only (not a DSH plugin format)
 ├── README.md
@@ -22,9 +22,14 @@ qa-engineering-suite/          # v0.5.0 — aligned with the QA suite brief
 │   ├── ux-performance-budget.md
 │   ├── api-test-standard.md
 │   ├── ui-e2e-standard.md
-│   └── security-evidence.md
+│   ├── security-evidence.md
+│   └── project-profile.md      # .qa-suite.yml, adapters, required-dimension policy
+├── schemas/
+│   ├── qa-suite-profile.schema.json
+│   └── qa-evidence.schema.json
 └── scripts/
-    ├── qa_gate.py              # dry-run default gate runner (quick|full|security|e2e|rag)
+    ├── qa_gate.py              # profile-driven, dry-run default gate runner (quick|full|security|e2e|rag)
+    ├── qa_profile.py           # profile loader/validator, adapter detection, env redaction
     ├── check_stack.py          # read-only stack detector
     ├── scan_secrets.py         # redacted secret scan
     ├── rag_eval_readiness.py   # RAG/memory evaluation gap checker
@@ -66,6 +71,10 @@ Outputs `dsh-plugins/qa-engineering-suite/` and `qa-engineering-suite.zip`
 ## Use
 
 ```powershell
+# v0.6: create/validate the project profile (.qa-suite.yml, JSON-compatible YAML)
+python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --root . --init
+python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --root . --doctor
+
 python dsh-plugins\qa-engineering-suite\scripts\check_stack.py --json
 python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --profile quick        # dry run
 python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --profile quick --run  # execute
@@ -78,7 +87,34 @@ python dsh-plugins\qa-engineering-suite\scripts\seed_postgres_rules.py --root .
 
 Default mode is **dry run**. `--run` executes the listed commands; `--include-network` adds
 audit checks; `--include-e2e` adds Playwright listing/e2e (requires a seeded stack for
-authenticated flows). Evidence is written under `.qa-evidence/<utc-timestamp>/`.
+authenticated flows). Evidence is written under `.qa-evidence/<utc-timestamp>/` with a
+schema-versioned report, per-check dimensions/timings and SHA-256 evidence hashes.
+
+### v0.6 implementation notes
+
+- Added project profile/adapter engine (`qa_profile.py`, `--init`, `--doctor`,
+  `.qa-suite.yml`), schema-versioned evidence with SHA-256 log hashes, minimal environment
+  allowlist + command/log redaction, required-dimension verdict policy in `render_report.py`,
+  Python self-tests (`tests/test_qa_suite.py`), and JSON schemas.
+- Cordis plugin `dsh-plugins/dsh-qa-engineering-suite` v0.6.0 embeds this skill, contributes a
+  prompt section and exposes five deterministic tools; stub tests (15) and real Cordis/dsh-skill
+  integration test pass locally. Package includes `checksums.json`; build script syncs skill and
+  writes zip SHA-256.
+
+### v0.6 highlights
+
+- **Project profile + adapters:** `.qa-suite.yml` defines checks, commands, environment and
+  `requiredDimensions`; `--init` detects `fastapi-react`, `fastapi`, `django`, `express`, `next`,
+  `vue`, or `generic`; `--doctor` validates paths, commands and profiles. See
+  `references/project-profile.md` and `schemas/`.
+- **Safer execution defaults:** no full environment inheritance (safe allowlist + explicit
+  profile/check env + E2E pass-through), expanded secret redaction, 200k-char log cap, per-check
+  timeouts, and SHA-256 evidence log hashes.
+- **Required-dimension verdict policy:** `render_report.py` downgrades missing/not-run required
+  dimensions to `CONDITIONAL` and failing required dimensions to `FAIL`.
+- **Cordis plugin:** `dsh-plugins/dsh-qa-engineering-suite` (v0.6.0) embeds this skill and
+  exposes five deterministic read-only tools; install with
+  `dsh plugin --profile web add file:<repo>/dsh-plugins/dsh-qa-engineering-suite`.
 
 ## Evaluation summary (v0.4)
 
@@ -92,11 +128,13 @@ authenticated flows). Evidence is written under `.qa-evidence/<utc-timestamp>/`.
   evidence-producing workflow for window1/window2 agents, adds RAG/memory readiness checks,
   secret scanning, test-matrix generation, safe reporting, and Team Relay handoff.
 - **Value of the original "plugin.manifest.json" form:** low — not loadable as DSH plugin.
-- **Recommended next step for a true plugin:** create a Cordis bundle
-  `dsh-qa-engineering-suite` modeled on `dsh-fullstack-engineer` (see its `package.json`,
-  `cordis.patch.yml`, `src/index.ts`), registering an embedded `qa-engineering-suite` skill and
-  read-only tools (stack snapshot, evidence reader); keep command execution in host shell/Team
-  Relay with approvals and use DSH's real sandbox/approval boundary (not manifest claims).
+- **v0.6 Cordis plugin (implemented):** `dsh-plugins/dsh-qa-engineering-suite` is a real DSH
+  bundle (`package.json` + `cordis.patch.yml` + built `lib/`) registering the embedded
+  `qa-engineering-suite` skill, a prompt section and five side-effect-free tools
+  (`qa_stack_snapshot`, `qa_gate_plan`, `qa_profile_review`, `qa_evidence_read`,
+  `qa_report_render`). Command execution remains in the host shell/Team Relay with approvals and
+  DSH's real sandbox/approval boundary. Install with
+  `dsh plugin --profile web add file:<repo>/dsh-plugins/dsh-qa-engineering-suite`.
 
 ### RAG/memory readiness observed in structure_project (post Phase 0+1)
 

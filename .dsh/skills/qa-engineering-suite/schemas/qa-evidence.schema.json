@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yinbo-liao/DSH-web-application-agent-plugins/schemas/qa-evidence.schema.json",
+  "title": "QA Engineering Suite evidence report",
+  "type": "object",
+  "required": ["schemaVersion", "suite", "version", "profile", "overall", "checks"],
+  "properties": {
+    "schemaVersion": { "const": "qa-evidence-v1" },
+    "suite": { "const": "qa-engineering-suite" },
+    "version": { "type": "string" },
+    "profile": { "enum": ["quick", "full", "security", "e2e", "rag"] },
+    "profileSource": { "type": "string" },
+    "profileFile": { "type": ["string", "null"] },
+    "profileSha256": { "type": ["string", "null"] },
+    "requiredDimensions": {
+      "type": "array",
+      "items": { "enum": ["Functional", "Security", "Reliability", "UX", "RAG Memory", "Performance"] }
+    },
+    "root": { "type": "string" },
+    "startedAt": { "type": "string" },
+    "finishedAt": { "type": "string" },
+    "dryRun": { "type": "boolean" },
+    "overall": { "enum": ["planned", "pass", "blocked", "fail"] },
+    "commit": { "type": "string" },
+    "gitDirty": { "type": ["boolean", "null"] },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "status", "required"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "dimension": {
+            "enum": ["Functional", "Security", "Reliability", "UX", "RAG Memory", "Performance"]
+          },
+          "command": {
+            "oneOf": [
+              { "type": "array", "items": { "type": "string" } },
+              { "type": "null" }
+            ]
+          },
+          "cwd": { "type": "string" },
+          "required": { "type": "boolean" },
+          "status": { "enum": ["planned", "passed", "failed", "skipped"] },
+          "skipReason": { "type": ["string", "null"] },
+          "exitCode": { "type": ["integer", "null"] },
+          "durationMs": { "type": "integer", "minimum": 0 },
+          "startedAt": { "type": "string" },
+          "finishedAt": { "type": "string" },
+          "evidencePath": { "type": ["string", "null"] },
+          "evidenceSha256": { "type": ["string", "null"] }
+        },
+        "additionalProperties": true
+      }
+    }
+  },
+  "additionalProperties": true
+}
