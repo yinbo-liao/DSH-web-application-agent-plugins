@@ -19,6 +19,7 @@ from app.idempotency import idempotent_route
 
 from app.utils.ndt_report_validator import validate_ndt_report_number, is_valid_ndt_report_number, suggest_correction
 from app.utils.uploads import prepare_upload, enforce_row_limit
+from app.utils.pagination import paginate_query
 
 from app.models import (
     StructureMasterJointList, StructureMaterialRegister,
@@ -373,8 +374,10 @@ def get_audit_log_by_date(
 # Structure Master Joint List Routes
 @router.get("/structure/master-joint-list", response_model=List[StructureMasterJointSchema])
 def get_structure_master_joint_list(
+    response: Response,
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000),
+    sort: Optional[str] = Query(None, description="Comma-separated sort fields; prefix with - for descending"),
     project_id: Optional[int] = Query(None),
     structure_category: Optional[str] = Query(None),
     page_no: Optional[str] = Query(None),
@@ -446,7 +449,16 @@ def get_structure_master_joint_list(
             )
         )
     
-    return query.order_by(StructureMasterJointList.id).offset(skip).limit(limit).all()
+    return paginate_query(
+        query,
+        response=response,
+        skip=skip,
+        limit=limit,
+        sort=sort,
+        sortable={name: getattr(StructureMasterJointList, name) for name in (
+            "id", "draw_no", "joint_no", "structure_category", "page_no", "block_no",
+        )},
+    )
 
 @router.post("/structure/master-joint-list", response_model=StructureMasterJointSchema)
 def create_structure_master_joint(
@@ -702,8 +714,10 @@ def upload_structure_master_joint_list(
 # Structure Material Register Routes
 @router.get("/structure/material-register", response_model=List[StructureMaterialRegisterSchema])
 def get_structure_material_register(
+    response: Response,
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000, description="Number of records to return (1-5000)"),
+    sort: Optional[str] = Query(None, description="Comma-separated sort fields; prefix with - for descending"),
     project_id: Optional[int] = Query(None),
     piece_mark_no: Optional[str] = Query(None),
     material_type: Optional[str] = Query(None),
@@ -743,7 +757,17 @@ def get_structure_material_register(
         else:
             query = query.filter(StructureMaterialRegister.inspection_status.ilike(status_value))
 
-    return query.order_by(StructureMaterialRegister.id).offset(skip).limit(limit).all()
+    return paginate_query(
+        query,
+        response=response,
+        skip=skip,
+        limit=limit,
+        sort=sort,
+        sortable={name: getattr(StructureMaterialRegister, name) for name in (
+            "id", "piece_mark_no", "material_type", "grade", "heat_no",
+            "inspection_status", "created_at", "updated_at",
+        )},
+    )
 
 @router.post("/structure/material-register", response_model=StructureMaterialRegisterSchema)
 def create_structure_material_register(
@@ -1063,9 +1087,16 @@ def delete_structure_material_register(
 # Structure Fit-up Inspection Routes
 @router.get("/structure/fitup-inspection", response_model=List[StructureFitUpInspectionSchema])
 def get_structure_fitup_inspections(
+    response: Response,
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000),
+    sort: Optional[str] = Query(None, description="Comma-separated sort fields; prefix with - for descending"),
     project_id: Optional[int] = Query(None),
+    draw_no: Optional[str] = Query(None),
+    joint_no: Optional[str] = Query(None),
+    piece_mark: Optional[str] = Query(None),
+    fit_up_report_no: Optional[str] = Query(None),
+    fit_up_result: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
@@ -1081,8 +1112,32 @@ def get_structure_fitup_inspections(
         if current_user.role != 'admin':
             user_project_ids = get_user_project_ids(db, current_user)
             query = query.filter(StructureFitUpInspection.project_id.in_(user_project_ids))
+    if draw_no:
+        query = query.filter(StructureFitUpInspection.draw_no.ilike(f"%{draw_no.strip()}%"))
+    if joint_no:
+        query = query.filter(StructureFitUpInspection.joint_no.ilike(f"%{joint_no.strip()}%"))
+    if piece_mark:
+        pattern = f"%{piece_mark.strip()}%"
+        query = query.filter(or_(
+            StructureFitUpInspection.part1_piece_mark_no.ilike(pattern),
+            StructureFitUpInspection.part2_piece_mark_no.ilike(pattern),
+        ))
+    if fit_up_report_no:
+        query = query.filter(StructureFitUpInspection.fit_up_report_no.ilike(f"%{fit_up_report_no.strip()}%"))
+    if fit_up_result:
+        query = query.filter(func.lower(StructureFitUpInspection.fit_up_result) == fit_up_result.strip().lower())
     
-    return query.order_by(StructureFitUpInspection.id).offset(skip).limit(limit).all()
+    return paginate_query(
+        query,
+        response=response,
+        skip=skip,
+        limit=limit,
+        sort=sort,
+        sortable={name: getattr(StructureFitUpInspection, name) for name in (
+            "id", "draw_no", "joint_no", "fit_up_report_no", "fit_up_result",
+            "fit_up_date", "created_at", "updated_at",
+        )},
+    )
 
 @router.get("/structure/fitup-inspection/filters")
 def get_structure_fitup_filters(
@@ -1502,9 +1557,16 @@ def sync_structure_fitup_materials(
 # Structure Final Inspection Routes
 @router.get("/structure/final-inspection", response_model=List[StructureFinalInspectionSchema])
 def get_structure_final_inspections(
+    response: Response,
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000),
+    sort: Optional[str] = Query(None, description="Comma-separated sort fields; prefix with - for descending"),
     project_id: Optional[int] = Query(None),
+    structure_category: Optional[str] = Query(None),
+    draw_no: Optional[str] = Query(None),
+    joint_no: Optional[str] = Query(None),
+    final_report_no: Optional[str] = Query(None),
+    final_result: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
@@ -1520,8 +1582,28 @@ def get_structure_final_inspections(
         if current_user.role != 'admin':
             user_project_ids = get_user_project_ids(db, current_user)
             query = query.filter(StructureFinalInspection.project_id.in_(user_project_ids))
+    if structure_category:
+        query = query.filter(func.lower(StructureFinalInspection.structure_category) == structure_category.strip().lower())
+    if draw_no:
+        query = query.filter(func.lower(StructureFinalInspection.draw_no) == draw_no.strip().lower())
+    if joint_no:
+        query = query.filter(StructureFinalInspection.joint_no.ilike(f"%{joint_no.strip()}%"))
+    if final_report_no:
+        query = query.filter(StructureFinalInspection.final_report_no.ilike(f"%{final_report_no.strip()}%"))
+    if final_result:
+        query = query.filter(func.lower(StructureFinalInspection.final_result) == final_result.strip().lower())
     
-    final_inspections = query.order_by(StructureFinalInspection.id).offset(skip).limit(limit).all()
+    final_inspections = paginate_query(
+        query,
+        response=response,
+        skip=skip,
+        limit=limit,
+        sort=sort,
+        sortable={name: getattr(StructureFinalInspection, name) for name in (
+            "id", "joint_no", "draw_no", "final_report_no", "final_result",
+            "created_at", "updated_at",
+        )},
+    )
     
     # Add joint information from fit-up records
     for final_inspection in final_inspections:
@@ -1942,10 +2024,13 @@ def delete_structure_final_inspection(
 # Structure NDT Request Routes
 @router.get("/structure/ndt-requests", response_model=List[StructureNDTRequestSchema])
 def get_structure_ndt_requests(
+    response: Response,
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000),
+    sort: Optional[str] = Query(None, description="Comma-separated sort fields; prefix with - for descending"),
     project_id: Optional[int] = Query(None),
     status: Optional[str] = Query(None),
+    ndt_type: Optional[str] = Query(None),
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
@@ -1964,8 +2049,20 @@ def get_structure_ndt_requests(
     
     if status:
         query = query.filter(StructureNDTRequest.status == status)
+    if ndt_type:
+        query = query.filter(StructureNDTRequest.ndt_type.ilike(f"%{ndt_type.strip()}%"))
     
-    return query.order_by(StructureNDTRequest.id).offset(skip).limit(limit).all()
+    return paginate_query(
+        query,
+        response=response,
+        skip=skip,
+        limit=limit,
+        sort=sort,
+        sortable={name: getattr(StructureNDTRequest, name) for name in (
+            "id", "joint_no", "draw_no", "ndt_type", "status", "request_time",
+            "created_at", "updated_at",
+        )},
+    )
 
 @router.post("/structure/ndt-requests", response_model=StructureNDTRequestSchema)
 def create_structure_ndt_request(
@@ -2424,8 +2521,10 @@ def delete_structure_ndt_request(
 # Structure NDT Tests Routes (shared with pipe projects)
 @router.get("/structure/ndt-tests", response_model=List[NDTTestSchema])
 def get_structure_ndt_tests(
+    response: Response,
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000),
+    sort: Optional[str] = Query(None, description="Comma-separated sort fields; prefix with - for descending"),
     project_id: Optional[int] = Query(None),
     final_id: Optional[int] = Query(None),
     db: Session = Depends(get_db),
@@ -2444,7 +2543,16 @@ def get_structure_ndt_tests(
             query = query.filter(NDTTest.project_id.in_(user_project_ids))
     if final_id:
         query = query.filter(NDTTest.final_id == final_id)
-    return query.order_by(NDTTest.id).offset(skip).limit(min(limit, 500)).all()
+    return paginate_query(
+        query,
+        response=response,
+        skip=skip,
+        limit=min(limit, 500),
+        sort=sort,
+        sortable={name: getattr(NDTTest, name) for name in (
+            "id", "final_id", "method", "result", "test_date", "created_at",
+        )},
+    )
 
 @router.post("/structure/ndt-tests", response_model=NDTTestSchema)
 def create_structure_ndt_test(
@@ -2585,9 +2693,11 @@ def get_structure_ndt_status(
 
 @router.get("/structure/ndt-status-records", response_model=List[StructureNDTStatusRecordSchema])
 def get_structure_ndt_status_records(
+    response: Response,
     project_id: int = Query(...),
     skip: int = Query(0, ge=0),
     limit: int = Query(1000, ge=1, le=5000),
+    sort: Optional[str] = Query(None, description="Comma-separated sort fields; prefix with - for descending"),
     db: Session = Depends(get_db),
     current_user: UserModel = Depends(get_current_user)
 ):
@@ -2631,7 +2741,16 @@ def get_structure_ndt_status_records(
         StructureNDTStatusRecord.ndt_type.isnot(None)
     )
     
-    return q.order_by(StructureNDTStatusRecord.id).offset(skip).limit(limit).all()
+    return paginate_query(
+        q,
+        response=response,
+        skip=skip,
+        limit=limit,
+        sort=sort,
+        sortable={name: getattr(StructureNDTStatusRecord, name) for name in (
+            "id", "final_id", "ndt_type", "ndt_result", "joint_no", "created_at",
+        )},
+    )
 
 # Structure NDT Requirements Routes
 @router.get("/structure/ndt-requirements", response_model=List[dict])
@@ -2669,8 +2788,10 @@ def create_structure_ndt_requirement(
 # General Registers (WPS & Welder) — structure-only app exposure
 @router.get("/wps-register")
 def get_wps_register(
+    response: Response,
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000),
+    sort: Optional[str] = Query(None, description="Comma-separated sort fields; prefix with - for descending"),
     project_id: Optional[int] = Query(None),
     job_trade: Optional[str] = Query(None),
     db: Session = Depends(get_db),
@@ -2689,7 +2810,16 @@ def get_wps_register(
             query = query.filter(WPSRegister.project_id.in_(user_project_ids))
     if job_trade:
         query = query.filter(WPSRegister.job_trade.ilike(job_trade.strip()))
-    return query.order_by(WPSRegister.id).offset(skip).limit(limit).all()
+    return paginate_query(
+        query,
+        response=response,
+        skip=skip,
+        limit=limit,
+        sort=sort,
+        sortable={name: getattr(WPSRegister, name) for name in (
+            "id", "wps_no", "job_trade", "status", "created_at", "updated_at",
+        )},
+    )
 
 @router.post("/wps-register")
 def create_wps_register(
@@ -2928,8 +3058,10 @@ def _welder_duplicate_detail(key) -> str:
 
 @router.get("/welder-register")
 def get_welder_register(
+    response: Response,
     skip: int = 0,
     limit: int = Query(1000, ge=1, le=5000),
+    sort: Optional[str] = Query(None, description="Comma-separated sort fields; prefix with - for descending"),
     project_id: Optional[int] = Query(None),
     qualification: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
@@ -2951,7 +3083,16 @@ def get_welder_register(
         query = query.filter(WelderRegister.qualification.ilike(qualification.strip()))
     if status:
         query = query.filter(WelderRegister.status.ilike(status.strip()))
-    return query.order_by(WelderRegister.id).offset(skip).limit(limit).all()
+    return paginate_query(
+        query,
+        response=response,
+        skip=skip,
+        limit=limit,
+        sort=sort,
+        sortable={name: getattr(WelderRegister, name) for name in (
+            "id", "welder_no", "qualification", "status", "created_at", "updated_at",
+        )},
+    )
 
 @router.post("/welder-register")
 def create_welder_register(

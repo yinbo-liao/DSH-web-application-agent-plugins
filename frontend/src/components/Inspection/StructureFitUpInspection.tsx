@@ -11,6 +11,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TablePagination,
   Chip,
   IconButton,
   Alert,
@@ -35,6 +36,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import ApiService from '../../services/api';
 import { FitUpInspection as FitUpInspectionType, MaterialRegister as MaterialRegisterType, MasterJointList as MasterJointListType } from '../../types';
 import { ErrorState, LoadingState } from '../Common/AsyncState';
+import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 import { downloadCsv } from '../../utils/csv';
 
 type NewFitUpInspection = Omit<FitUpInspectionType, 'id' | 'project_id' | 'created_at' | 'updated_at'> & {
@@ -96,6 +98,10 @@ const StructureFitUpInspection: React.FC = () => {
   const [filterOptions, setFilterOptions] = useState<{ fit_up_result: string[] }>({
     fit_up_result: []
   });
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(50);
+  const [totalCount, setTotalCount] = useState(0);
+  const debouncedSearch = useDebouncedValue(search, 300);
 
   const fetchFitUpRecords = async () => {
     if (!selectedProject) return;
@@ -104,11 +110,21 @@ const StructureFitUpInspection: React.FC = () => {
     setError(null);
     setSuccessMessage(null);
     try {
-      const [data, finals] = await Promise.all([
-        ApiService.getStructureFitUpInspections(selectedProject!.id),
-        ApiService.getStructureFinalInspections(selectedProject!.id).catch(() => []),
+      const pageOptions: Record<string, any> = {
+        skip: page * rowsPerPage,
+        limit: rowsPerPage,
+      };
+      if (debouncedSearch.draw_no.trim()) pageOptions.draw_no = debouncedSearch.draw_no.trim();
+      if (debouncedSearch.joint_no.trim()) pageOptions.joint_no = debouncedSearch.joint_no.trim();
+      if (debouncedSearch.piece_mark.trim()) pageOptions.piece_mark = debouncedSearch.piece_mark.trim();
+      if (debouncedSearch.fit_up_report_no.trim()) pageOptions.fit_up_report_no = debouncedSearch.fit_up_report_no.trim();
+      if (debouncedSearch.fit_up_result) pageOptions.fit_up_result = debouncedSearch.fit_up_result;
+      const [pageData, finals] = await Promise.all([
+        ApiService.getStructureFitUpInspectionsPage(selectedProject!.id, pageOptions),
+        ApiService.getStructureFinalInspections(selectedProject!.id, { limit: 5000 }).catch(() => []),
       ]);
-      setRecords(data);
+      setRecords(pageData.data);
+      setTotalCount(pageData.total);
       // Joints that already have a final inspection are highlighted in the table.
       const finalsSet = new Set<number>();
       (finals || []).forEach((finalRecord: any) => {
@@ -228,7 +244,6 @@ const StructureFitUpInspection: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchFitUpRecords();
     const loadMaterials = async () => {
       if (!selectedProject) return;
       try {
@@ -249,6 +264,31 @@ const StructureFitUpInspection: React.FC = () => {
     };
     loadMasterJoints();
   }, [selectedProject]);
+
+  useEffect(() => {
+    setPage(0);
+  }, [
+    selectedProject?.id,
+    debouncedSearch.draw_no,
+    debouncedSearch.joint_no,
+    debouncedSearch.piece_mark,
+    debouncedSearch.fit_up_report_no,
+    debouncedSearch.fit_up_result,
+  ]);
+
+  useEffect(() => {
+    if (selectedProject) fetchFitUpRecords();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    selectedProject?.id,
+    page,
+    rowsPerPage,
+    debouncedSearch.draw_no,
+    debouncedSearch.joint_no,
+    debouncedSearch.piece_mark,
+    debouncedSearch.fit_up_report_no,
+    debouncedSearch.fit_up_result,
+  ]);
 
   const handleAddClick = () => {
     fetchAvailableMasterJoints();
@@ -721,27 +761,9 @@ const StructureFitUpInspection: React.FC = () => {
     downloadCsv(`structure_fitup_records_${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
 
-  const filteredRecords = records.filter(r => {
-    const drawNo = (r.draw_no || '').trim().toLowerCase();
-    const jointNo = (r.joint_no || '').trim().toLowerCase();
-    const pieceMark = `${r.part1_piece_mark_no || ''} ${r.part2_piece_mark_no || ''}`.trim().toLowerCase();
-    const reportNo = (r.fit_up_report_no || '').trim().toLowerCase();
-    const result = (r.fit_up_result || '').trim().toLowerCase();
-
-    const qDraw = search.draw_no.trim().toLowerCase();
-    const qJoint = search.joint_no.trim().toLowerCase();
-    const qPiece = search.piece_mark.trim().toLowerCase();
-    const qReport = search.fit_up_report_no.trim().toLowerCase();
-    const qResult = search.fit_up_result.trim().toLowerCase();
-
-    return (
-      (!qDraw || drawNo.includes(qDraw)) &&
-      (!qJoint || jointNo.includes(qJoint)) &&
-      (!qPiece || pieceMark.includes(qPiece)) &&
-      (!qReport || reportNo.includes(qReport)) &&
-      (!qResult || result === qResult)
-    );
-  });
+  // Filtering and pagination are performed by the server; `records` is the
+  // current page. Keep the alias for the existing table/export code.
+  const filteredRecords = records;
 
   if (!selectedProject) {
     return (
@@ -1178,6 +1200,21 @@ const StructureFitUpInspection: React.FC = () => {
             </TableBody>
           </Table>
         </TableContainer>
+      )}
+      {!loading && (
+        <TablePagination
+          component="div"
+          count={totalCount}
+          page={page}
+          rowsPerPage={rowsPerPage}
+          onPageChange={(_, newPage) => setPage(newPage)}
+          onRowsPerPageChange={(event) => {
+            setRowsPerPage(parseInt(event.target.value, 10));
+            setPage(0);
+          }}
+          rowsPerPageOptions={[25, 50, 100, 200]}
+          aria-label="Fit-up inspection pagination"
+        />
       )}
 
       {/* Add Fit-up Dialog */}

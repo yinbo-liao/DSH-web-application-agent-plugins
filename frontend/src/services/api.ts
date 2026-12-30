@@ -81,6 +81,21 @@ axios.interceptors.response.use(
 );
 
 export class ApiService {
+  /** List helper exposing additive ``X-Total-Count`` pagination metadata. */
+  static async getPaginated<T>(
+    url: string,
+    params: Record<string, any>
+  ): Promise<{ data: T; total: number }> {
+    const response = await axios.get(url, { params });
+    const headerTotal = Number(response.headers?.['x-total-count']);
+    const total = Number.isFinite(headerTotal)
+      ? headerTotal
+      : Array.isArray(response.data)
+        ? response.data.length
+        : 0;
+    return { data: response.data as T, total };
+  }
+
   // =========================================================================
   // Authentication (cross-project — no project_id needed)
   // =========================================================================
@@ -292,8 +307,8 @@ export class ApiService {
   // =========================================================================
   // Fit-up Inspection
   // =========================================================================
-  static async getFitUpInspections(projectId: number): Promise<FitUpInspection[]> {
-    const response = await axios.get('/structure/fitup-inspection', { params: { project_id: projectId } });
+  static async getFitUpInspections(projectId: number, options: Record<string, any> = {}): Promise<FitUpInspection[]> {
+    const response = await axios.get('/structure/fitup-inspection', { params: { project_id: projectId, ...options } });
     return response.data;
   }
 
@@ -341,8 +356,8 @@ export class ApiService {
   // =========================================================================
   // Final Inspection
   // =========================================================================
-  static async getFinalInspections(projectId: number): Promise<FinalInspection[]> {
-    const response = await axios.get('/structure/final-inspection', { params: { project_id: projectId } });
+  static async getFinalInspections(projectId: number, options: Record<string, any> = {}): Promise<FinalInspection[]> {
+    const response = await axios.get('/structure/final-inspection', { params: { project_id: projectId, ...options } });
     return response.data;
   }
 
@@ -398,8 +413,8 @@ export class ApiService {
   // =========================================================================
   // NDT Requests
   // =========================================================================
-  static async getNDTRequests(projectId: number, status?: string): Promise<NDTRequest[]> {
-    const params = { project_id: projectId, ...(status && { status }) };
+  static async getNDTRequests(projectId: number, status?: string, options: Record<string, any> = {}): Promise<NDTRequest[]> {
+    const params = { project_id: projectId, ...(status && { status }), ...options };
     const response = await axios.get('/structure/ndt-requests', { params });
     return response.data;
   }
@@ -453,8 +468,8 @@ export class ApiService {
     return response.data;
   }
 
-  static async getNDTStatusRecords(projectId: number): Promise<NDTStatusRecord[]> {
-    const response = await axios.get('/structure/ndt-status-records', { params: { project_id: projectId } });
+  static async getNDTStatusRecords(projectId: number, options: Record<string, any> = {}): Promise<NDTStatusRecord[]> {
+    const response = await axios.get('/structure/ndt-status-records', { params: { project_id: projectId, ...options } });
     return response.data;
   }
 
@@ -790,8 +805,11 @@ export class ApiService {
   }
 
   // Fit-up Inspection
-  static async getStructureFitUpInspections(projectId: number): Promise<any[]> {
-    return ApiService.getFitUpInspections(projectId);
+  static async getStructureFitUpInspections(projectId: number, options: Record<string, any> = {}): Promise<any[]> {
+    return ApiService.getFitUpInspections(projectId, options);
+  }
+  static async getStructureFitUpInspectionsPage(projectId: number, options: Record<string, any> = {}): Promise<{ data: any[]; total: number }> {
+    return ApiService.getPaginated('/structure/fitup-inspection', { project_id: projectId, ...options });
   }
   static async getStructureFitUpFilters(projectId: number): Promise<any> {
     return ApiService.getFitUpFilters(projectId);
@@ -816,8 +834,11 @@ export class ApiService {
   }
 
   // Final Inspection
-  static async getStructureFinalInspections(projectId: number): Promise<any[]> {
-    return ApiService.getFinalInspections(projectId);
+  static async getStructureFinalInspections(projectId: number, options: Record<string, any> = {}): Promise<any[]> {
+    return ApiService.getFinalInspections(projectId, options);
+  }
+  static async getStructureFinalInspectionsPage(projectId: number, options: Record<string, any> = {}): Promise<{ data: any[]; total: number }> {
+    return ApiService.getPaginated('/structure/final-inspection', { project_id: projectId, ...options });
   }
   static async getStructureFinalFilters(projectId: number): Promise<any> {
     return ApiService.getFinalFilters(projectId);

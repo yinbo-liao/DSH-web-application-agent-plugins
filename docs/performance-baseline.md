@@ -199,3 +199,55 @@ after (a) a golden set built from real multi-project data shows recall@5 or fait
 below threshold, and (b) an experiment measures recall/faithfulness, latency, cost and
 cross-project ACL isolation against this same 63-case harness (including embeddings that
 must be filtered by project before scoring).
+
+## Wave C — performance and database evidence (2026-12-30)
+
+**Base:** `54e3e91` (Wave B) + Wave C changes; PostgreSQL 18 disposable cluster
+(`127.0.0.1:55432`, database `mpdms_perf_test`), `alembic upgrade head`, then
+`seed_e2e.py --allow-postgres-test --bulk 2000` (project 1: 2001 master joints / 2001
+materials). AI per-minute limits were raised for the perf/load runs; production quotas remain
+defaults (`AI_USER_DAILY_QUOTA=200`, `AI_PROJECT_DAILY_QUOTA=1000`).
+
+### PERF-002 pagination contract
+- List endpoints now return additive headers `X-Total-Count`, `X-Page-Skip`,
+  `X-Page-Limit`, `X-Page-Sort` and accept `sort=field,-other` (allowlisted per endpoint) while
+  keeping the JSON list body backward-compatible. Structure list endpoints expose server
+  filters (fit-up: draw/joint/piece/report/result; final: category/draw/joint/report/result;
+  NDT requests: status/type).
+- `backend/app/utils/pagination.py` centralizes count/sort/offset/limit; new tests
+  `test_pagination_metadata.py` cover headers, filter-scoped totals, sort ordering, invalid
+  sort `400`, and all endpoints; `test_openapi_contract.py` pins the new `sort` parameter.
+- Frontend server pagination/filtering wired for `MaterialRegister`, `masterjointlist`,
+  `WPSRegister`, `WelderRegister` (already present), plus `StructureFitUpInspection` and
+  `StructureFinalInspection` (TablePagination + debounced server filters). NDT Requests/NDT
+  Status are multi-endpoint merged views; their server contract is ready but full screen
+  migration is tracked as a UX-001 follow-up (documented exception).
+
+### PERF-004 / PERF-005 summary aggregation + cache + query counts
+- `build_project_summary` now executes **4 SQL statements** (project lookup, one aggregate
+  SELECT with scalar subqueries, one NDT-test query, one NDT-status query) instead of ~25;
+  result cached per project for `SUMMARY_CACHE_TTL_SECONDS` (default 15s, 0 disables; Redis
+  when available) and invalidated on API writes by the request middleware. Tests verify
+  `<=4` statements, cache hit = 0 statements, cross-project isolation, write invalidation, and
+  preserved RT/UT/fallback/PMI/welder calculations.
+- `test_query_counts.py` verifies constant SQL statement counts for list endpoints
+  (master/material/fit-up/NDT requests + final joinedload), project detail and dashboard as
+  row counts grow; final inspection eager-loads fit-up and returns no duplicate rows.
+
+### PostgreSQL smoke/load/EXPLAIN evidence
+- `perf_smoke.py --iterations 10`: **PASS** (health p95 5.0 ms, projects 16.5 ms,
+  master-joint 19.0 ms, material 12.3 ms, data-quality 11.3 ms, assistant 256.6 ms).
+- `load_test.py --workers 4 --requests 100`: **PASS**, 86/86 completed, 43.27 req/s, 0 errors;
+  p95: master-joint 198.4 ms, material 141.6 ms, data-quality 147.2 ms, assistant 245.7 ms
+  (budgets 1000/1000/2000/3000 ms).
+- `postgres_explain.py`: **PASS**, all required indexes present; master-joint page 0.084 ms
+  (`idx_structure_master_joint_project_id_id`), material page 0.176 ms
+  (`idx_structure_material_project_id_id`), unique lookup 0.024 ms, final accepted count
+  0.035 ms (`idx_structure_final_project_id_id`), no seq scan on indexed list paths.
+- Reports refreshed and hashed:
+  - `artifacts/qa/perf-report.json` — `E3E16B408B3842423859765378F3E1F76D161821BBAA549EAFAB2D589E25BC58`
+  - `artifacts/qa/load-test-report.json` — `F36C8E6D8B829992F75CC9B8D85DFA33AB73835ABC220DD05F9BBF3A305DEB6C`
+  - `artifacts/qa/postgres-explain-report.json` — `FD0CF82A155880B96F608E6C1C7BCA5FC757405C6EC50910EAB664C0BDCC7198`
+- Full backend suite: **267 tests** pass; Playwright seeded E2E **8/8** pass after the
+  Fit-up/Final server-pagination changes. Local evidence copies:
+  `.teamrelay/logs/wave-c/{perf,load-test,postgres-explain}-report.json` (ignored).

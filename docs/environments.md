@@ -149,6 +149,7 @@ same guard.
 | `UPLOAD_MAX_BYTES` | `15728640` (15 MB) | Maximum upload size; larger files return `413` (alias `MAX_UPLOAD_BYTES`) |
 | `UPLOAD_MAX_ROWS` | `10000` | Maximum parsed rows per upload; larger files return `400` (alias `MAX_UPLOAD_ROWS`) |
 | `AUDIT_RETENTION_DAYS` | `365` | Retention window used by `backend/scripts/audit_logs_admin.py prune`; see [`audit-log-retention.md`](audit-log-retention.md) |
+| `SUMMARY_CACHE_TTL_SECONDS` | `15` | Per-project dashboard summary cache TTL (0 disables; invalidated on API writes; uses Redis when available) |
 
 Access tokens carry a `ver` claim tied to `users.token_version`; `POST
 /api/v1/logout`, password change, and admin password reset revoke every token

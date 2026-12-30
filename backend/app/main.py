@@ -458,6 +458,15 @@ async def add_request_id(request: Request, call_next):
     started = time.perf_counter()
     response = await call_next(request)
     response.headers["X-Request-ID"] = request_id
+    if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.url.path.startswith("/api/v1"):
+        # Project summary caching is invalidated on every write so read-heavy
+        # dashboards stay fast without serving stale totals.
+        try:
+            from app.services.project_summary_service import invalidate_summary_cache
+
+            invalidate_summary_cache()
+        except Exception:
+            pass
     if request.url.path not in {"/health", "/health/live", "/health/ready"}:
         logger.info(
             "request method=%s path=%s status=%s duration_ms=%.2f request_id=%s",
