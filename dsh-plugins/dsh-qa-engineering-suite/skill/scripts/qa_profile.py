@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-SUITE_VERSION = "0.6.0"
+SUITE_VERSION = "0.7.0"
 PROFILE_FILENAMES = (".qa-suite.yml", ".qa-suite.json")
 DIMENSIONS = ["Functional", "Security", "Reliability", "UX", "RAG Memory", "Performance"]
 PROFILES = ["quick", "full", "security", "e2e", "rag"]

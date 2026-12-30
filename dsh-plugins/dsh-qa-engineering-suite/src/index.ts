@@ -4,8 +4,8 @@
  * Registers:
  * - the embedded qa-engineering-suite skill with `ctx.skills` (optional service),
  * - a concise QA workflow section in the system prompt,
- * - five side-effect-free tools: stack snapshot, gate plan, profile review,
- *   evidence reader and evidence markdown renderer.
+ * - six side-effect-free tools: stack snapshot, gate plan, profile review,
+ *   task review, evidence reader and evidence markdown renderer.
  *
  * Command execution, file access, network and verification stay with the host
  * shell/CI and DSH approvals. The tools never read the filesystem, execute
@@ -25,6 +25,7 @@ import {
   createProfileReviewTool,
   createReportRenderTool,
   createStackSnapshotTool,
+  createTaskReviewTool,
 } from './tools.js'
 
 export const name = PLUGIN_NAME
@@ -40,6 +41,7 @@ export {
   createProfileReviewTool,
   createReportRenderTool,
   createStackSnapshotTool,
+  createTaskReviewTool,
 } from './tools.js'
 
 interface EmbeddedSkill {
@@ -129,6 +131,7 @@ export function apply(ctx: Context, config: QaSuiteConfig = {}): void {
   if (resolved.stackSnapshot) tools.push(createStackSnapshotTool())
   if (resolved.gatePlan) tools.push(createGatePlanTool(resolved.defaultProfile))
   if (resolved.profileReview) tools.push(createProfileReviewTool())
+  if (resolved.taskReview) tools.push(createTaskReviewTool())
   if (resolved.evidenceRead) tools.push(createEvidenceReadTool())
   if (resolved.reportRender) tools.push(createReportRenderTool())
   for (const tool of tools) ctx.tools.register(tool)

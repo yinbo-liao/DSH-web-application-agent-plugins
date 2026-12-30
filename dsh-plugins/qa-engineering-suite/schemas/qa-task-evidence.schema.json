@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/yinbo-liao/DSH-web-application-agent-plugins/schemas/qa-task-evidence.schema.json",
+  "title": "QA Engineering Suite task verification evidence",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "suite",
+    "version",
+    "taskId",
+    "title",
+    "writeScope",
+    "changedFiles",
+    "scopeViolations",
+    "checks",
+    "overall",
+    "verdict"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "qa-task-evidence-v1" },
+    "suite": { "const": "qa-engineering-suite" },
+    "version": { "type": "string" },
+    "taskId": { "type": "string" },
+    "title": { "type": ["string", "null"] },
+    "taskFile": { "type": ["string", "null"] },
+    "taskFileSha256": { "type": ["string", "null"] },
+    "root": { "type": "string" },
+    "baseRef": { "type": "string" },
+    "startedAt": { "type": "string" },
+    "finishedAt": { "type": "string" },
+    "dryRun": { "type": "boolean" },
+    "commit": { "type": "string" },
+    "gitDirty": { "type": "boolean" },
+    "objective": { "type": "string" },
+    "acceptanceCriteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["text", "status"],
+        "properties": {
+          "text": { "type": "string" },
+          "status": { "enum": ["unverified", "verified", "not_met"] },
+          "note": { "type": "string" }
+        },
+        "additionalProperties": true
+      }
+    },
+    "writeScope": { "type": "array", "items": { "type": "string" } },
+    "scopeIgnore": { "type": "array", "items": { "type": "string" } },
+    "changedFiles": { "type": "array", "items": { "type": "string" } },
+    "scopeViolations": { "type": "array", "items": { "type": "string" } },
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "status", "required"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "dimension": { "type": "string" },
+          "command": {
+            "oneOf": [
+              { "type": "array", "items": { "type": "string" } },
+              { "type": "null" }
+            ]
+          },
+          "cwd": { "type": "string" },
+          "required": { "type": "boolean" },
+          "status": { "enum": ["planned", "passed", "failed", "skipped"] },
+          "skipReason": { "type": ["string", "null"] },
+          "exitCode": { "type": ["integer", "null"] },
+          "durationMs": { "type": "integer", "minimum": 0 },
+          "evidencePath": { "type": ["string", "null"] },
+          "source": { "enum": ["task", "profile"] }
+        },
+        "additionalProperties": true
+      }
+    },
+    "manualChecks": { "type": "array", "items": { "type": "string" } },
+    "overall": { "enum": ["planned", "pass", "conditional", "fail"] },
+    "verdict": { "enum": ["PLANNED", "PASS", "CONDITIONAL", "FAIL"] },
+    "coordinatorReviewRequired": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": true
+}

@@ -162,6 +162,31 @@ joints + 2,001 materials from `seed_e2e.py --allow-postgres-test --bulk 2000`):
   with editable profile commands; production-size PostgreSQL/load, DAST/SBOM, and live RAG
   evaluation remain v0.7+ follow-ups.
 
+## QA suite v0.7 task-verification baseline (2026-12-30)
+
+- **Skill bundle v0.7.0**: task/Team Relay verifier `scripts/qa_task_verify.py` (acceptance,
+  required checks, write scope after checks, `qa-task-evidence-v1`, relay report template);
+  self-contained evidence `scripts/qa_evidence.py` + `assemble_evidence.py` with artifact source
+  SHA-256/timestamps; `render_report.py` writes `merged-evidence.json`; `qa_gate.py --task-id`
+  records task metadata; `check_stack.py` reports suite version 0.7.0. New schema
+  `qa-task-evidence.schema.json`, reference `task-verification.md`; project check templates
+  (`templates/checks/structure-project-checks.md`, `templates/scripts/check_http_headers.py`).
+- **Cordis plugin v0.7.0**: adds `qa_task_review` (6th tool) and host-fact-aware `qa_gate_plan`;
+  stub tests 17, real Cordis integration 1, Python self-tests 21.
+- **Verdict alignment**: feeding `artifacts/qa/merged-evidence.json` (gate + perf/load/explain
+  supplemental checks) to `qa_evidence_read` now returns PASS with all required dimensions,
+  matching `render_report.py`; raw gate reports without supplemental checks correctly return
+  CONDITIONAL. Supplemental artifacts captured before the gate run are flagged `stale` with
+  `freshnessWarnings` (and `assemble_evidence.py --require-fresh` exits 1). Local validation of
+  this change correctly flagged the pre-existing 2026-12-29 perf/load/explain artifacts as stale;
+  rerun them for a release commit.
+- **Task plan**: `docs/structure-project-upgrade-plan.md` documents staged remaining app work
+  (Waves A–E) before any product-code action; Team Relay ledger (`T-001` blocked; `T-002`/`T-003`
+  pending) still requires coordinator reconciliation.
+- **Deterministic package**: `qa-engineering-suite.zip` sha256 is recorded in
+  `qa-engineering-suite.zip.sha256`; `checksums.json` covers plugin `lib/`, `skill/`, `schemas/`,
+  `docs/`, `templates/` and metadata. Test caches are excluded from the zip.
+
 ## RAG retrieval decision (pgvector / hybrid)
 
 The 63-case offline golden set scores **recall@k = 1.0**, citation accuracy 1.0,

@@ -2,6 +2,7 @@
 # QA suite skill/plugin bundles are packaged into deterministic zips with hashes;
 # keep LF so Windows and Unix checkouts produce identical bytes.
 dsh-plugins/qa-engineering-suite/** text eol=lf
+.dsh/skills/qa-engineering-suite/** text eol=lf
 dsh-plugins/dsh-qa-engineering-suite/skill/** text eol=lf
 dsh-plugins/dsh-qa-engineering-suite/templates/** text eol=lf
 dsh-plugins/dsh-qa-engineering-suite/README.md text eol=lf

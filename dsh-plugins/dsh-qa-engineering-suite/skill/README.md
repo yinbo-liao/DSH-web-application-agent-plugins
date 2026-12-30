@@ -9,7 +9,7 @@ Playwright, CI workflow) and DSH's actual extension contracts.
 ## What is inside
 
 ```text
-qa-engineering-suite/          # v0.6.0 — skill bundle (also embedded in Cordis plugin)
+qa-engineering-suite/          # v0.7.0 — skill bundle (also embedded in Cordis plugin)
 ├── SKILL.md                    # DSH skill entrypoint (real, discoverable)
 ├── plugin.manifest.json        # informational metadata only (not a DSH plugin format)
 ├── README.md
@@ -23,13 +23,20 @@ qa-engineering-suite/          # v0.6.0 — skill bundle (also embedded in Cordi
 │   ├── api-test-standard.md
 │   ├── ui-e2e-standard.md
 │   ├── security-evidence.md
-│   └── project-profile.md      # .qa-suite.yml, adapters, required-dimension policy
+│   ├── project-profile.md      # .qa-suite.yml, adapters, required-dimension policy
+│   └── task-verification.md    # Team Relay/task-input verifier + write scope
 ├── schemas/
 │   ├── qa-suite-profile.schema.json
-│   └── qa-evidence.schema.json
+│   ├── qa-evidence.schema.json
+│   └── qa-task-evidence.schema.json
+├── tests/
+│   └── test_qa_suite.py        # stdlib self-tests (profiles, gate, task verifier, evidence)
 └── scripts/
     ├── qa_gate.py              # profile-driven, dry-run default gate runner (quick|full|security|e2e|rag)
     ├── qa_profile.py           # profile loader/validator, adapter detection, env redaction
+    ├── qa_task_verify.py       # task/acceptance/checks/write-scope verifier + relay report
+    ├── qa_evidence.py          # supplemental artifact merge + hashes
+    ├── assemble_evidence.py    # write self-contained merged-evidence.json
     ├── check_stack.py          # read-only stack detector
     ├── scan_secrets.py         # redacted secret scan
     ├── rag_eval_readiness.py   # RAG/memory evaluation gap checker
@@ -79,6 +86,10 @@ python dsh-plugins\qa-engineering-suite\scripts\check_stack.py --json
 python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --profile quick        # dry run
 python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --profile quick --run  # execute
 python dsh-plugins\qa-engineering-suite\scripts\qa_gate.py --profile rag --run    # RAG/memory gates
+python dsh-plugins\qa-engineering-suite\scripts\qa_task_verify.py --root . --task T-002      # dry-run task check
+python dsh-plugins\qa-engineering-suite\scripts\qa_task_verify.py --root . --task T-002 --run --report-file .teamrelay\reports\candidate.json
+python dsh-plugins\qa-engineering-suite\scripts\assemble_evidence.py --root .               # merged evidence for plugin tools
+python dsh-plugins\qa-engineering-suite\scripts\render_report.py --root .
 python dsh-plugins\qa-engineering-suite\scripts\rag_eval_readiness.py --json
 python dsh-plugins\qa-engineering-suite\scripts\generate_test_matrix.py --spec docs\relay-task-breakdown.md
 python dsh-plugins\qa-engineering-suite\scripts\render_report.py --root .
@@ -90,14 +101,35 @@ audit checks; `--include-e2e` adds Playwright listing/e2e (requires a seeded sta
 authenticated flows). Evidence is written under `.qa-evidence/<utc-timestamp>/` with a
 schema-versioned report, per-check dimensions/timings and SHA-256 evidence hashes.
 
+### v0.7 implementation notes
+
+- **Task/Relay verifier:** `scripts/qa_task_verify.py` parses `.teamrelay/tasks/*.md` or
+  `task-inputs/*-{spec,acceptance,checks,scope}`; runs task checks without a shell where
+  possible (supports `cd <dir>; cmd`, substitutes resolved Python, rejects pipes/redirects and
+  multi-command lines as manual/CONDITIONAL), enforces write scope **after** checks run, and
+  emits `qa-task-evidence-v1` plus a relay-report-template-compatible JSON. Acceptance criteria
+  stay `unverified` for coordinator sign-off.
+- **Self-contained evidence:** `qa_evidence.py` + `assemble_evidence.py` merge perf/load/explain
+  artifacts with source SHA-256 and timestamps. `render_report.py` writes `merged-evidence.json`;
+  feeding that to Cordis `qa_evidence_read` / `qa_report_render` now matches the rendered verdict
+  (`PASS` with all required dimensions). Invalid supplemental artifacts become failed checks;
+  artifacts captured before the gate run are marked `stale` with `freshnessWarnings`
+  (`assemble_evidence.py --require-fresh` exits 1).
+- **Cordis plugin v0.7.0:** adds `qa_task_review` (scope/coverage/verdict review),
+  host-fact-aware `qa_gate_plan` (`node_major`, `available_paths`, `available_commands`), and
+  prompt/guidance updates. `check_stack.py` suite version drift fixed.
+- **Structure_project templates:** `templates/checks/structure-project-checks.md` and
+  `templates/scripts/check_http_headers.py` cover authz matrix, query counts, upload hardening,
+  CSP/header checks, axe E2E, idempotency races and backup drill examples.
+
 ### v0.6 implementation notes
 
 - Added project profile/adapter engine (`qa_profile.py`, `--init`, `--doctor`,
   `.qa-suite.yml`), schema-versioned evidence with SHA-256 log hashes, minimal environment
   allowlist + command/log redaction, required-dimension verdict policy in `render_report.py`,
   Python self-tests (`tests/test_qa_suite.py`), and JSON schemas.
-- Cordis plugin `dsh-plugins/dsh-qa-engineering-suite` v0.6.0 embeds this skill, contributes a
-  prompt section and exposes five deterministic tools; stub tests (15) and real Cordis/dsh-skill
+- Cordis plugin `dsh-plugins/dsh-qa-engineering-suite` v0.7.0 embeds this skill, contributes a
+  prompt section and exposes six deterministic tools; stub tests (17) and real Cordis/dsh-skill
   integration test pass locally. Package includes `checksums.json`; build script syncs skill and
   writes zip SHA-256.
 
@@ -112,8 +144,8 @@ schema-versioned report, per-check dimensions/timings and SHA-256 evidence hashe
   timeouts, and SHA-256 evidence log hashes.
 - **Required-dimension verdict policy:** `render_report.py` downgrades missing/not-run required
   dimensions to `CONDITIONAL` and failing required dimensions to `FAIL`.
-- **Cordis plugin:** `dsh-plugins/dsh-qa-engineering-suite` (v0.6.0) embeds this skill and
-  exposes five deterministic read-only tools; install with
+- **Cordis plugin:** `dsh-plugins/dsh-qa-engineering-suite` (v0.7.0) embeds this skill and
+  exposes six deterministic read-only tools; install with
   `dsh plugin --profile web add file:<repo>/dsh-plugins/dsh-qa-engineering-suite`.
 
 ## Evaluation summary (v0.4)

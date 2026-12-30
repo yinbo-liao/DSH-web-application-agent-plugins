@@ -104,6 +104,34 @@ Each profile lists `requiredDimensions`. `render_report.py` (and the Cordis
 Performance artifacts (`artifacts/qa/perf-report.json`, `load-test-report.json`,
 `postgres-explain-report.json`) are merged as checks before the verdict is computed.
 
+## Task verification (v0.7)
+
+For Team Relay / `task-inputs` work, use `scripts/qa_task_verify.py`:
+
+```powershell
+# Read .teamrelay/tasks/T-002.md or task-inputs/SEC-001-{spec,acceptance,checks,scope}
+python scripts/qa_task_verify.py --root . --task T-002            # dry-run plan
+python scripts/qa_task_verify.py --root . --task T-002 --run \
+  --report-file .teamrelay/reports/T-002-candidate.json --json
+```
+
+It parses acceptance criteria, required checks and write scope; runs task checks (plus an optional
+`--profile`), enforces changed files against write scope (ignoring `.teamrelay/**`,
+`.qa-evidence/**`, `artifacts/qa/**` by default), writes `qa-task-evidence-v1` evidence with
+per-check logs and SHA-256 hashes, and emits a report-template-compatible relay report. Network
+and E2E task checks require `--include-network` / `--include-e2e`. Acceptance criteria remain
+`unverified` for coordinator sign-off; scope violations force FAIL and skipped required checks
+force CONDITIONAL. Exit codes: `0` dry-run/PASS, `1` FAIL, `2` CONDITIONAL.
+
+## Self-contained evidence (v0.7)
+
+`scripts/assemble_evidence.py` merges `artifacts/qa/{perf-report,load-test-report,postgres-explain-report}.json`
+into the gate report with `sourceSha256`/timestamps and writes `artifacts/qa/merged-evidence.json`
+(`render_report.py` also writes `merged-evidence.json` next to its HTML/JSON report). Feed that
+merged file to the Cordis `qa_evidence_read`/`qa_report_render` tools so they compute the same
+required-dimension verdict as `render_report.py`. Invalid supplemental artifacts become failed
+checks; they are never silently ignored.
+
 ## Evidence schema
 
 `report.json` carries `schemaVersion: "qa-evidence-v1"`, suite version, profile source/hash,

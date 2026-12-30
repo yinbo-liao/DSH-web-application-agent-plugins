@@ -416,6 +416,12 @@ export function validateProfileObject(raw: unknown): {
   return { valid: errors.length === 0, errors, warnings, profile }
 }
 
+export interface HostFacts {
+  nodeMajor?: number
+  paths?: string[]
+  commands?: string[]
+}
+
 export interface GatePlanResult {
   profile: string
   adapter: string
@@ -436,9 +442,81 @@ export interface GatePlanResult {
     allowNetwork: boolean
     requiresFlag?: 'network' | 'e2e'
     when?: Record<string, unknown>
+    conditionUnchecked?: boolean
     timeoutSeconds?: number
   }>
   notes: string[]
+}
+
+function hostPathExists(facts: HostFacts, target: string): boolean {
+  const paths = facts.paths ?? []
+  const normalizedTarget = target.replaceAll('\\', '/').replace(/^\.\//, '')
+  return paths.some(item => {
+    const normalized = item.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/+$/, '')
+    return normalized === normalizedTarget || normalizedTarget.startsWith(`${normalized}/`) ||
+      normalized.startsWith(`${normalizedTarget}/`)
+  })
+}
+
+function evaluateHostCondition(
+  when: Record<string, unknown>,
+  facts: HostFacts | undefined,
+  checkId: string,
+): { skipReason: string | null; unchecked: boolean } {
+  let unchecked = false
+  if (typeof when.pathExists === 'string') {
+    if (facts?.paths) {
+      if (!hostPathExists(facts, when.pathExists)) return { skipReason: `missing path: ${when.pathExists}`, unchecked: false }
+    } else {
+      unchecked = true
+    }
+  }
+  if (Array.isArray(when.pathExistsAll)) {
+    const requirements = when.pathExistsAll.filter((item): item is string => typeof item === 'string')
+    if (facts?.paths) {
+      const missing = requirements.filter(item => !hostPathExists(facts, item))
+      if (missing.length > 0) return { skipReason: `missing path(s): ${missing.join(', ')}`, unchecked: false }
+    } else if (requirements.length > 0) {
+      unchecked = true
+    }
+  }
+  if (Array.isArray(when.pathExistsAny)) {
+    const requirements = when.pathExistsAny.filter((item): item is string => typeof item === 'string')
+    if (facts?.paths) {
+      if (requirements.length > 0 && !requirements.some(item => hostPathExists(facts, item))) {
+        return { skipReason: `none of the paths exist: ${requirements.join(', ')}`, unchecked: false }
+      }
+    } else if (requirements.length > 0) {
+      unchecked = true
+    }
+  }
+  if (typeof when.commandExists === 'string') {
+    if (facts?.commands) {
+      if (!facts.commands.includes(when.commandExists)) return { skipReason: `${when.commandExists} CLI not found`, unchecked: false }
+    } else {
+      unchecked = true
+    }
+  }
+  if (Array.isArray(when.nodeMajorIn)) {
+    const allowed = when.nodeMajorIn.filter((item): item is number => typeof item === 'number')
+    if (typeof facts?.nodeMajor === 'number') {
+      if (!allowed.includes(facts.nodeMajor)) {
+        if (checkId === 'frontend-unit') {
+          return {
+            skipReason: `Node ${facts.nodeMajor} detected; CRA 5/Jest 27 requires Node 18-20 (see references/frontend-react.md)`,
+            unchecked: false,
+          }
+        }
+        return {
+          skipReason: `Node ${facts.nodeMajor} detected; requires Node ${allowed.join(', ')}`,
+          unchecked: false,
+        }
+      }
+    } else if (allowed.length > 0) {
+      unchecked = true
+    }
+  }
+  return { skipReason: null, unchecked }
 }
 
 export function planGate(options: {
@@ -447,6 +525,7 @@ export function planGate(options: {
   profileJson?: string
   includeNetwork?: boolean
   includeE2e?: boolean
+  hostFacts?: HostFacts
 }): GatePlanResult {
   const profileName = options.profileName ?? 'quick'
   const includeNetwork = options.includeNetwork ?? false
@@ -494,12 +573,18 @@ export function planGate(options: {
     const requiresFlag: 'network' | 'e2e' | undefined =
       rawRequiresFlag === 'network' || rawRequiresFlag === 'e2e' ? rawRequiresFlag : undefined
     let skipReason: string | null = null
+    let conditionUnchecked = false
     if (requiresFlag === 'network' && !includeNetwork) {
       skipReason = 'network check disabled; pass --include-network to enable'
     } else if (requiresFlag === 'e2e' && !includeE2e) {
       skipReason = 'E2E disabled; pass --include-e2e with a running stack and browsers'
     } else if (command === null) {
       skipReason = 'check is marked skipped in the project profile'
+    }
+    if (skipReason === null && isRecord(definition.when)) {
+      const condition = evaluateHostCondition(definition.when, options.hostFacts, id)
+      skipReason = condition.skipReason
+      conditionUnchecked = condition.unchecked
     }
     return {
       id,
@@ -513,11 +598,13 @@ export function planGate(options: {
       allowNetwork: asBoolean(definition.allowNetwork, requiresFlag === 'network'),
       ...(requiresFlag === undefined ? {} : { requiresFlag }),
       ...(isRecord(definition.when) ? { when: definition.when } : {}),
+      ...(conditionUnchecked ? { conditionUnchecked: true } : {}),
       ...(typeof definition.timeoutSeconds === 'number' ? { timeoutSeconds: definition.timeoutSeconds } : {}),
     }
   })
   const notes = [
     'Commands/placeholders are resolved and file conditions are evaluated by qa_gate.py: {python}, {suite_python}, {scripts}, {root}.',
+    'Host facts (node_major/available_paths/available_commands) let this planner evaluate when-conditions; otherwise conditions are marked conditionUnchecked.',
     'Dry-run only: this tool never executes commands; run qa_gate.py --run after approval.',
   ]
   return {
@@ -665,6 +752,11 @@ export function analyzeEvidence(raw: unknown, requireDimensions?: string[]): Evi
   }
   if (record.suite !== undefined && record.suite !== 'qa-engineering-suite') {
     schemaErrors.push(`suite must be "qa-engineering-suite" (got ${JSON.stringify(record.suite)})`)
+  }
+  if (Array.isArray(record.freshnessWarnings)) {
+    for (const warning of record.freshnessWarnings) {
+      if (typeof warning === 'string') warnings.push(warning)
+    }
   }
   const profile = typeof record.profile === 'string' ? record.profile : null
   if (profile !== null && !isProfileName(profile)) {
@@ -814,4 +906,236 @@ export function renderEvidenceMarkdown(summary: EvidenceSummary): string {
   }
   lines.push('', `> ${summary.verificationNote}`)
   return lines.join('\n')
+}
+
+// ---------------------------------------------------------------------------
+// Task / Team Relay review (pure; caller supplies task + changed files + evidence)
+// ---------------------------------------------------------------------------
+
+export interface TaskReviewInput {
+  taskId?: string
+  title?: string
+  acceptance?: string
+  requiredChecks?: string
+  writeScope?: string
+  changedFiles?: string
+  scopeIgnore?: string
+  evidence?: unknown
+}
+
+export interface TaskCheckCoverage {
+  required: string
+  matched: boolean
+  evidenceId: string | null
+  status: string
+}
+
+export interface TaskReviewResult {
+  taskId: string
+  title: string
+  acceptanceCriteria: string[]
+  requiredChecks: string[]
+  writeScope: string[]
+  changedFiles: string[]
+  scopeViolations: string[]
+  evidenceVerdict: string | null
+  requiredCheckCoverage: TaskCheckCoverage[]
+  failures: string[]
+  skippedRequired: string[]
+  verdict: 'PASS' | 'CONDITIONAL' | 'FAIL'
+  acceptanceReviewRequired: true
+  selfReported: true
+  notes: string[]
+}
+
+function splitTaskLines(value: unknown): string[] {
+  if (typeof value !== 'string') return []
+  return value
+    .split(/\r?\n/)
+    .map(line => line.replace(/^\s*[-*+]\s+/, '').trim().replace(/^`|`$/g, '').trim())
+    .filter(line => line.length > 0 && !line.startsWith('#'))
+}
+
+function extractScopePatterns(value: unknown): string[] {
+  const patterns: string[] = []
+  for (const line of splitTaskLines(value)) {
+    const backticked = [...line.matchAll(/`([^`]+)`/g)].map(match => match[1] ?? '')
+    const candidates = backticked.length > 0 ? backticked : line.split(',')
+    for (const raw of candidates) {
+      const candidate = raw.trim().replaceAll('\\', '/')
+      if (!candidate || candidate.includes(' ')) continue
+      if (!candidate.includes('/') && !candidate.includes('.') && !candidate.includes('*') && !candidate.includes('?')) continue
+      if (!patterns.includes(candidate)) patterns.push(candidate)
+    }
+  }
+  return patterns
+}
+
+function globRegex(pattern: string): RegExp {
+  let source = pattern.trim().replaceAll('\\', '/')
+  if (source.endsWith('/')) source += '**'
+  let out = '^'
+  let index = 0
+  while (index < source.length) {
+    if (source.startsWith('**/', index)) {
+      out += '(?:.*/)?'
+      index += 3
+    } else if (source.startsWith('**', index)) {
+      out += '.*'
+      index += 2
+    } else if (source[index] === '*') {
+      out += '[^/]*'
+      index += 1
+    } else if (source[index] === '?') {
+      out += '[^/]'
+      index += 1
+    } else {
+      out += (source[index] ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      index += 1
+    }
+  }
+  out += '$'
+  return new RegExp(out)
+}
+
+function taskPathInScope(path: string, patterns: string[]): boolean {
+  if (patterns.length === 0) return true
+  return patterns.some(pattern => globRegex(pattern).test(path))
+}
+
+function normalizeCheckText(value: string): string {
+  return value.replaceAll('`', '').replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+interface ReviewEvidenceState {
+  checks: Array<{ id: string; title: string; status: string; required: boolean; commandText: string }>
+  verdict: string | null
+  failures: string[]
+  skippedRequired: string[]
+  scopeViolations: string[]
+  schemaErrors: string[]
+}
+
+function reviewEvidence(evidence: unknown): ReviewEvidenceState | null {
+  if (evidence === undefined || evidence === null) return null
+  if (isRecord(evidence) && evidence.schemaVersion === 'qa-task-evidence-v1') {
+    const checks: ReviewEvidenceState['checks'] = []
+    if (Array.isArray(evidence.checks)) {
+      for (const entry of evidence.checks) {
+        if (!isRecord(entry)) continue
+        const command = Array.isArray(entry.command)
+          ? entry.command.filter((part): part is string => typeof part === 'string').join(' ')
+          : ''
+        checks.push({
+          id: asString(entry.id, 'check'),
+          title: asString(entry.title, asString(entry.id, 'check')),
+          status: asString(entry.status, 'skipped'),
+          required: asBoolean(entry.required, false),
+          commandText: command,
+        })
+      }
+    }
+    return {
+      checks,
+      verdict: asString(evidence.verdict, '').toUpperCase() || null,
+      failures: checks.filter(item => item.status === 'failed').map(item => item.id),
+      skippedRequired: checks.filter(item => item.required && (item.status === 'skipped' || item.status === 'planned')).map(item => item.id),
+      scopeViolations: asStringArray(evidence.scopeViolations),
+      schemaErrors: [],
+    }
+  }
+  const summary = analyzeEvidence(evidence)
+  return {
+    checks: summary.checks.map(item => ({
+      id: item.id,
+      title: item.title,
+      status: item.status,
+      required: item.required,
+      commandText: '',
+    })),
+    verdict: summary.verdict,
+    failures: summary.failures,
+    skippedRequired: summary.skippedRequired,
+    scopeViolations: [],
+    schemaErrors: summary.schemaErrors,
+  }
+}
+
+export function reviewTask(input: TaskReviewInput): TaskReviewResult {
+  const taskId = asString(input.taskId, 'task')
+  const title = asString(input.title, taskId)
+  const acceptanceCriteria = splitTaskLines(input.acceptance)
+  const requiredChecks = splitTaskLines(input.requiredChecks)
+  const writeScope = extractScopePatterns(input.writeScope)
+  const changedFiles = splitTaskLines(input.changedFiles).map(path => path.replaceAll('\\', '/').replace(/^\.\//, ''))
+  const ignorePatterns = ['.teamrelay/**', '.qa-evidence/**', 'artifacts/qa/**', ...extractScopePatterns(input.scopeIgnore)]
+  const relevant = changedFiles.filter(path => !ignorePatterns.some(pattern => globRegex(pattern).test(path)))
+  const scopeViolations = writeScope.length === 0
+    ? []
+    : relevant.filter(path => !taskPathInScope(path, writeScope))
+  const evidenceState = reviewEvidence(input.evidence)
+  if (evidenceState?.scopeViolations.length) {
+    for (const path of evidenceState.scopeViolations) {
+      if (!scopeViolations.includes(path)) scopeViolations.push(path)
+    }
+  }
+  const coverage: TaskCheckCoverage[] = requiredChecks.map(required => {
+    if (!evidenceState) return { required, matched: false, evidenceId: null, status: 'not_provided' }
+    const requested = normalizeCheckText(required)
+    const match = evidenceState.checks.find(item => {
+      const candidates = [item.id, item.title, item.commandText].map(normalizeCheckText).filter(Boolean)
+      return candidates.some(candidate =>
+        candidate === requested ||
+        (candidate.length > 8 && requested.includes(candidate)) ||
+        (requested.length > 8 && candidate.includes(requested)),
+      )
+    })
+    return match
+      ? { required, matched: true, evidenceId: match.id, status: match.status }
+      : { required, matched: false, evidenceId: null, status: 'not_found' }
+  })
+  const failures = evidenceState?.failures ?? []
+  const skippedRequired = evidenceState?.skippedRequired ?? []
+  let verdict: TaskReviewResult['verdict'] = 'PASS'
+  if (scopeViolations.length > 0 || failures.length > 0 || evidenceState?.verdict === 'FAIL') {
+    verdict = 'FAIL'
+  } else if (
+    evidenceState === null ||
+    evidenceState.verdict === null ||
+    evidenceState.verdict === 'CONDITIONAL' ||
+    evidenceState.verdict === 'PLANNED' ||
+    evidenceState.schemaErrors.length > 0 ||
+    skippedRequired.length > 0 ||
+    requiredChecks.length === 0 ||
+    coverage.some(item => !item.matched || item.status !== 'passed')
+  ) {
+    verdict = 'CONDITIONAL'
+  }
+  const notes: string[] = [
+    'Changed files were supplied by the caller; this tool does not inspect git or the filesystem.',
+    'Evidence is self-reported; a coordinator/CI must independently verify logs and hashes.',
+  ]
+  if (writeScope.length === 0) notes.push('No write-scope patterns supplied; scope enforcement was skipped.')
+  if (requiredChecks.length === 0) notes.push('No required checks supplied; task cannot be auto-verified.')
+  if (evidenceState?.schemaErrors.length) {
+    notes.push(`Evidence schema errors: ${evidenceState.schemaErrors.join('; ')}`)
+  }
+  if (acceptanceCriteria.length > 0) notes.push('Acceptance criteria require coordinator sign-off.')
+  return {
+    taskId,
+    title,
+    acceptanceCriteria,
+    requiredChecks,
+    writeScope,
+    changedFiles: relevant,
+    scopeViolations,
+    evidenceVerdict: evidenceState?.verdict ?? null,
+    requiredCheckCoverage: coverage,
+    failures,
+    skippedRequired,
+    verdict,
+    acceptanceReviewRequired: true,
+    selfReported: true,
+    notes,
+  }
 }

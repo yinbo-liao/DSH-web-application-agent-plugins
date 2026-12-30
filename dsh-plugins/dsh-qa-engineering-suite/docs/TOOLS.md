@@ -1,6 +1,6 @@
 # Tool reference
 
-All five tools are deterministic and side-effect-free. They never read the filesystem,
+All six tools are deterministic and side-effect-free. They never read the filesystem,
 execute processes or make network requests. Arguments/values are validated defensively; JSON
 parse failures surface as tool errors.
 
@@ -26,13 +26,30 @@ Inputs:
 | `adapter` | Built-in catalog adapter when `profile_json` is absent |
 | `profile_json` | `.qa-suite.yml` contents (JSON-compatible YAML) |
 | `include_network` / `include_e2e` | Mark flagged checks planned instead of skipped |
+| `node_major` | Optional observed Node major version (evaluates `nodeMajorIn` conditions) |
+| `available_paths` / `available_commands` | Optional newline/comma lists of existing paths / PATH commands (evaluates `pathExists*` / `commandExists`) |
 
 Output: selected checks with dimension, required flag, status/skip reason, placeholder command
 (`{python}`, `{suite_python}`, `{scripts}`, `{root}`), cwd, required dimensions, validation
-errors/warnings.
+errors/warnings. Without host facts, checks with `when` conditions are marked
+`conditionUnchecked: true` and remain planned; with host facts they are evaluated and skipped
+with a reason.
 
 The real command/file-condition resolution happens in `qa_gate.py`; the tool plan is for
 review and approval before execution.
+
+## `qa_task_review`
+
+Inputs: `task_id`, `title`, `acceptance` (newline), `required_checks` (newline), `write_scope`
+(newline/comma), `changed_files` (newline), optional `scope_ignore`, optional `evidence`
+(`qa-task-evidence-v1`, `qa-evidence-v1` gate report, or merged evidence).
+
+Computes changed-file write-scope violations (ignoring `.teamrelay/**`, `.qa-evidence/**`,
+`artifacts/qa/**` + `scope_ignore`), matches required checks against evidence check titles/ids,
+and returns verdict (`PASS`/`CONDITIONAL`/`FAIL`), `requiredCheckCoverage`, `failures`,
+`skippedRequired`, and notes. It does not inspect git or verify evidence; acceptance criteria
+remain coordinator sign-off items. Write-scope violations or failures => FAIL; missing/unmatched
+required checks or non-PASS evidence => CONDITIONAL.
 
 ## `qa_profile_review`
 
@@ -49,6 +66,10 @@ Use `qa_gate.py --doctor` for filesystem/cwd/command-path warnings.
 ## `qa_evidence_read`
 
 Input: `evidence` JSON string, optional `required_dimensions` comma-separated override.
+Feed **merged evidence** (`artifacts/qa/merged-evidence.json` from `assemble_evidence.py` or
+`render_report.py`) when the profile requires Performance, because raw gate reports do not
+contain the separate perf/load/explain artifact checks. Invalid supplemental artifacts become
+failed checks with source SHA-256 metadata.
 
 Output: schema validity/errors/warnings, dimension statuses (`pass`, `blocked`, `fail`,
 `not_run`), normalized checks, failures, required checks not executed, required dimensions not
@@ -74,5 +95,5 @@ Same inputs as `qa_evidence_read`; output adds a `markdown` report. For HTML/JSO
 
 `.qa-suite.yml` is JSON-compatible YAML. `qa_gate.py` uses PyYAML when available and falls back
 to JSON parsing otherwise; write JSON syntax if you need portability without PyYAML. Full
-schema: `schemas/qa-suite-profile.schema.json`. Evidence schema:
-`schemas/qa-evidence.schema.json`.
+schema: `schemas/qa-suite-profile.schema.json`. Evidence schemas:
+`schemas/qa-evidence.schema.json`, `schemas/qa-task-evidence.schema.json`.

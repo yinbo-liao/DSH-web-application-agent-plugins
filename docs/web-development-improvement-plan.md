@@ -286,7 +286,22 @@ regression, k6/Locust production-size load and `pg_stat_statements`; SAST/DAST/S
 Redis-backed distributed rate limits; live/opt-in RAG evaluation, long-session memory and online
 feedback loop; NDTStatus/fitup/final merged-screen server pagination; idempotency race tests.
 
-## 14. Non-goals
+## 14. v0.7 task-verification and evidence-integrity log (2026-12-30)
+
+| Item | Change | Verification |
+|---|---|---|
+| 14.1 Task/Team Relay verifier | Added `scripts/qa_task_verify.py` (parses `.teamrelay/tasks/*.md` or `task-inputs/*-{spec,acceptance,checks,scope}`; dry-run default; runs task checks without a shell and rejects unquoted pipes/redirects/multi-command lines as manual/CONDITIONAL; enforces changed-file write scope **after** checks run; emits `qa-task-evidence-v1` + relay-report-shaped JSON; acceptance criteria stay coordinator sign-off). Added `schemas/qa-task-evidence.schema.json`, `references/task-verification.md`. | Python self-tests cover dry-run/run/scope violation/task-inputs/manual check/parser; actual `SEC-002` and `T-001` dry-runs parse expected checks/scope. |
+| 14.2 Self-contained evidence | Added `scripts/qa_evidence.py` + `scripts/assemble_evidence.py`: merge perf/load/explain artifact checks with source SHA-256/timestamps; invalid artifacts become failed checks; `render_report.py` uses the shared merge and writes `artifacts/qa/merged-evidence.json`. Cordis `qa_evidence_read`/`qa_report_render` now match `render_report.py` when fed merged evidence. | Python tests cover artifact hashing/invalid artifact/assemble/render merged output; plugin evaluation of merged evidence returns `PASS` with all required dimensions. |
+| 14.3 Cordis plugin + host facts | Plugin v0.7.0 adds `qa_task_review` (caller-supplied acceptance/checks/scope/changed files/evidence review), host-fact-aware `qa_gate_plan` (`node_major`, `available_paths`, `available_commands`), prompt/readme/docs updates; `check_stack.py` version drift fixed to 0.7.0. | 17 stub tests + real Cordis/dsh-skill integration test pass; 21 Python self-tests pass. |
+| 14.4 Project task templates | Added `templates/checks/structure-project-checks.md` (authz matrix, query-count, upload hardening, HTTP headers, nginx TLS, CSRF, idempotency race, axe E2E, backup drill examples) and `templates/scripts/check_http_headers.py` (stdlib read-only CSP/headers checker). | Header policy unit test; templates validated by plugin model test. |
+| 14.5 Task-ID metadata + CI | `qa_gate.py --task-id <ID>` records task ids in evidence (validated); `qa-plugin-tests` CI remains Python self-tests + Node 24 stub tests + deterministic rebuild drift check. Added staged app upgrade plan `docs/structure-project-upgrade-plan.md` before product action. | Local full gate + deterministic rebuild drift verified; no product code changed for the upgrade plan. |
+
+**Remaining for v0.8+:** containerized/sandboxed gate execution and signed evidence provenance;
+live/opt-in RAG evaluation and production-size load; DAST/SBOM/image scans; Redis distributed
+limits; merged-screen pagination and idempotency concurrency tests; automatic Team Relay ledger
+state updates (intentionally out of scope for the read-only verifier).
+
+## 15. Non-goals
 
 - No framework migration (CRA → Vite, MUI → another system) in these phases.
 - No change to the inspection domain model or workflow.

@@ -7,6 +7,7 @@ import {
   defaultProfileForAdapter,
   planGate,
   renderEvidenceMarkdown,
+  reviewTask,
   stackSnapshot,
   validateProfileObject,
 } from '../lib/model.js'
@@ -171,4 +172,111 @@ test('evidence markdown lists dimensions, required failures and verification not
 
 test('dimension list stays stable', () => {
   assert.deepEqual([...DIMENSIONS], ['Functional', 'Security', 'Reliability', 'UX', 'RAG Memory', 'Performance'])
+})
+
+test('gate planner evaluates host facts when supplied', () => {
+  const profile = defaultProfileForAdapter('fastapi-react')
+  const withoutFacts = planGate({ profileName: 'full', profileJson: JSON.stringify(profile) })
+  const unitWithoutFacts = withoutFacts.checks.find(item => item.id === 'frontend-unit')
+  assert.equal(unitWithoutFacts.status, 'planned')
+  assert.equal(unitWithoutFacts.conditionUnchecked, true)
+
+  const withNode24 = planGate({
+    profileName: 'full',
+    profileJson: JSON.stringify(profile),
+    hostFacts: {
+      nodeMajor: 24,
+      paths: ['backend/venv/Scripts/python.exe', 'frontend/node_modules', 'frontend/scripts/check_bundle.js', 'backend/alembic.ini', 'backend/scripts/ai_eval.py', 'backend/app', 'docker-compose.yml', 'compose.yml'],
+      commands: ['docker', 'npm', 'npx', 'node'],
+    },
+  })
+  const unit = withNode24.checks.find(item => item.id === 'frontend-unit')
+  assert.equal(unit.status, 'skipped')
+  assert.match(unit.skipReason, /Node 24 detected/)
+  assert.equal(unit.conditionUnchecked, undefined)
+  assert.equal(withNode24.checks.find(item => item.id === 'pytest' || item.id === 'backend-pytest').status, 'planned')
+
+  const missingDeps = planGate({
+    profileName: 'quick',
+    profileJson: JSON.stringify(profile),
+    hostFacts: { paths: [], commands: [] },
+  })
+  const typecheck = missingDeps.checks.find(item => item.id === 'frontend-typecheck')
+  assert.equal(typecheck.status, 'skipped')
+  assert.match(typecheck.skipReason, /missing path/)
+})
+
+function taskEvidence(taskId = 'T-900') {
+  return {
+    schemaVersion: 'qa-task-evidence-v1',
+    suite: 'qa-engineering-suite',
+    version: '0.7.0',
+    taskId,
+    verdict: 'PASS',
+    overall: 'pass',
+    writeScope: ['made.txt'],
+    scopeViolations: [],
+    checks: [
+      { id: 'task-check-1', title: 'npm run build', status: 'passed', required: true, exitCode: 0 },
+      { id: 'task-check-2', title: 'python -m pytest tests -q', status: 'passed', required: true, exitCode: 0 },
+    ],
+  }
+}
+
+test('task review computes scope violations, coverage and verdict', () => {
+  const pass = reviewTask({
+    taskId: 'T-900',
+    title: 'Sample task',
+    acceptance: '- made.txt exists\n- build passes',
+    requiredChecks: 'cd frontend; npm run build\ncd backend; python -m pytest tests -q',
+    writeScope: '- made.txt\n- frontend/',
+    changedFiles: 'made.txt\nfrontend/build/main.js\n.teamrelay/tasks/T-900.md\n.qa-evidence/run/report.json',
+    evidence: taskEvidence(),
+  })
+  assert.equal(pass.verdict, 'PASS')
+  assert.deepEqual(pass.changedFiles, ['made.txt', 'frontend/build/main.js'])
+  assert.deepEqual(pass.scopeViolations, [])
+  assert.equal(pass.requiredCheckCoverage.length, 2)
+  assert.ok(pass.requiredCheckCoverage.every(item => item.matched && item.status === 'passed'))
+  assert.equal(pass.acceptanceReviewRequired, true)
+  assert.equal(pass.selfReported, true)
+
+  const violation = reviewTask({
+    taskId: 'T-900',
+    requiredChecks: 'npm run build',
+    writeScope: 'frontend/',
+    changedFiles: 'outside.txt\nfrontend/src/a.tsx',
+    evidence: taskEvidence(),
+  })
+  assert.equal(violation.verdict, 'FAIL')
+  assert.deepEqual(violation.scopeViolations, ['outside.txt'])
+
+  const missingEvidence = reviewTask({
+    taskId: 'T-900',
+    requiredChecks: 'npm run build',
+    writeScope: 'frontend/',
+    changedFiles: 'frontend/src/a.tsx',
+  })
+  assert.equal(missingEvidence.verdict, 'CONDITIONAL')
+  assert.equal(missingEvidence.requiredCheckCoverage[0].matched, false)
+
+  const unmatched = reviewTask({
+    taskId: 'T-900',
+    requiredChecks: 'npm run build\nnpm run e2e',
+    writeScope: 'frontend/',
+    changedFiles: 'frontend/src/a.tsx',
+    evidence: taskEvidence(),
+  })
+  assert.equal(unmatched.verdict, 'CONDITIONAL')
+  assert.equal(unmatched.requiredCheckCoverage[1].status, 'not_found')
+
+  const gateEvidence = reviewTask({
+    taskId: 'T-900',
+    requiredChecks: 'backend-pytest',
+    writeScope: '.',
+    changedFiles: '',
+    evidence: makeEvidence(),
+  })
+  assert.equal(gateEvidence.verdict, 'PASS')
+  assert.equal(gateEvidence.evidenceVerdict, 'PASS')
 })

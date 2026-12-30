@@ -10,6 +10,12 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from qa_evidence import artifact_checks, build_merged_evidence, freshness_warnings  # noqa: E402
+
 DIMENSIONS = ["Functional", "Security", "Reliability", "UX", "RAG Memory", "Performance"]
 CHECK_DIMENSION = [
     ("secret-scan", "Security"), ("pip-audit", "Security"), ("npm-audit", "Security"),
@@ -100,25 +106,9 @@ def build_data(
     elif gate_report and gate_report.is_file():
         report = json.loads(gate_report.read_text(encoding="utf-8"))
         checks = list(report.get("checks") or [])
-        for check_id, report_name in (
-            ("perf-smoke", "perf-report.json"),
-            ("load-smoke", "load-test-report.json"),
-            ("postgres-explain", "postgres-explain-report.json"),
-        ):
-            report_path = root / "artifacts" / "qa" / report_name
-            if not report_path.is_file():
-                continue
-            try:
-                data = json.loads(report_path.read_text(encoding="utf-8"))
-                checks.append({
-                    "id": check_id,
-                    "status": "passed" if data.get("passed") else "failed",
-                    "exitCode": 0 if data.get("passed") else 1,
-                    "evidencePath": str(report_path),
-                    "required": False,
-                })
-            except Exception:
-                pass
+        artifact_extra, artifact_sources = artifact_checks(root)
+        checks.extend(artifact_extra)
+        stale_warnings, _stale = freshness_warnings(report, artifact_sources)
         grouped: dict[str, list[dict]] = {d: [] for d in DIMENSIONS}
         for c in checks:
             dim = str(c.get("dimension") or "")
@@ -158,6 +148,8 @@ def build_data(
             "commit": report.get("commit"),
             "gitDirty": report.get("gitDirty"),
             "requiredDimensions": required_dimensions,
+            "supplementalSources": artifact_sources,
+            "freshnessWarnings": stale_warnings,
             "reportPath": str(gate_report),
         }
 
@@ -266,13 +258,34 @@ def main(argv: list[str] | None = None) -> int:
     html_path = out_dir / "quality-gate-report.html"
     json_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
     html_path.write_text(render_html(data), encoding="utf-8")
-    payload = {"ok": True, "verdict": data["verdict"], "json": str(json_path), "html": str(html_path)}
+    merged_path = None
+    if gate_report and gate_report.is_file() and not input_path:
+        try:
+            report_payload = json.loads(gate_report.read_text(encoding="utf-8"))
+            extra, sources = artifact_checks(root)
+            merged = build_merged_evidence(
+                report_payload,
+                list(report_payload.get("checks") or []) + extra,
+                sources,
+                gate_report,
+            )
+            merged_file = out_dir / "merged-evidence.json"
+            merged_file.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8", newline="\n")
+            merged_path = str(merged_file)
+        except Exception:
+            merged_path = None
+    payload = {
+        "ok": True, "verdict": data["verdict"], "json": str(json_path), "html": str(html_path),
+        **({"mergedEvidence": merged_path} if merged_path else {}),
+    }
     if args.json:
         print(json.dumps(payload, indent=2))
     else:
         print(f"Verdict: {data['verdict']}")
         print(f"Wrote {json_path}")
         print(f"Wrote {html_path}")
+        if merged_path:
+            print(f"Wrote {merged_path}")
     return 0
 
 

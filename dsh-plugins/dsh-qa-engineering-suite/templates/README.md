@@ -8,6 +8,8 @@ detected profile), then edit commands/cwd/required dimensions to match the repos
 |---|---|---|
 | `qa-suite.fastapi-react.yml` | `fastapi-react` | FastAPI app/tests/requirements + React frontend, Alembic, Playwright, bundle budget |
 | `qa-suite.generic.yml` | `generic` | Minimal starting point: stack check, secret scan, Python/Node placeholders |
+| `checks/structure-project-checks.md` | any | Roadmap-task check templates (authz matrix, query counts, upload hardening, HTTP headers, axe, backup drill) |
+| `scripts/check_http_headers.py` | any | Stdlib-only read-only HTTP security-header checker (CSP/nosniff/frame/referrer/permissions) |
 
 `.qa-suite.yml` is JSON-compatible YAML. Add your real lint/typecheck/test/migration commands;
 keep `requiredDimensions` honest (missing measurements are `not_run`, never pass).

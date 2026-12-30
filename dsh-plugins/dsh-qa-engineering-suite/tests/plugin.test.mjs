@@ -65,6 +65,7 @@ test('registers five tools, prompt section and embedded skill', async () => {
       'qa_profile_review',
       'qa_report_render',
       'qa_stack_snapshot',
+      'qa_task_review',
     ])
     const assembly = await ctx.systemPrompt.assemble()
     const section = assembly.sections.find(entry => entry.name === 'qa-engineering-suite:playbook')
@@ -91,7 +92,7 @@ test('registers five tools, prompt section and embedded skill', async () => {
 test('loads without skills service and registers skill if service appears later', async () => {
   const { ctx, registrations } = await setup({}, { provideSkills: false })
   try {
-    assert.equal(ctx.tools.schemas().length, 5)
+    assert.equal(ctx.tools.schemas().length, 6)
     assert.equal(registrations.length, 0)
     assert.equal(typeof ctx.skills, 'undefined')
     ctx.provide('skills', {
@@ -117,8 +118,8 @@ test('config disables tools, prompt and embedded skill', async () => {
     reportRender: false,
   })
   try {
-    const names = ctx.tools.schemas().map(schema => schema.name)
-    assert.deepEqual(names, ['qa_evidence_read'])
+    const names = ctx.tools.schemas().map(schema => schema.name).sort()
+    assert.deepEqual(names, ['qa_evidence_read', 'qa_task_review'])
     const assembly = await ctx.systemPrompt.assemble()
     assert.ok(!assembly.sections.some(entry => entry.name === 'qa-engineering-suite:playbook'))
     assert.equal(registrations.length, 0)
@@ -156,6 +157,17 @@ test('stack snapshot and gate plan tools run through the tool runtime', async ()
     const pip = security.value.checks.find(item => item.id === 'pip-audit')
     assert.equal(pip.status, 'skipped')
     assert.match(pip.skipReason, /include-network/)
+
+    const hostPlan = await run(ctx, 'qa_gate_plan', {
+      profile: 'full',
+      adapter: 'fastapi-react',
+      node_major: 24,
+      available_paths: 'frontend/node_modules\nbackend/alembic.ini\nbackend/app',
+      available_commands: 'docker',
+    })
+    const unit = hostPlan.value.checks.find(item => item.id === 'frontend-unit')
+    assert.equal(unit.status, 'skipped')
+    assert.match(unit.skipReason, /Node 24 detected/)
   } finally {
     await ctx.fiber.dispose()
   }
@@ -202,6 +214,27 @@ test('profile review and evidence tools enforce required dimensions', async () =
     assert.equal(rendered.isError, false)
     assert.match(rendered.value.markdown, /# QA evidence summary/)
     assert.match(textOf(rendered), /PASS/)
+
+    const taskReview = await run(ctx, 'qa_task_review', {
+      task_id: 'T-900',
+      title: 'Sample task',
+      acceptance: '- made.txt exists',
+      required_checks: 'npm run build',
+      write_scope: 'frontend/',
+      changed_files: 'frontend/build/main.js\noutside.txt',
+      evidence: JSON.stringify({
+        schemaVersion: 'qa-task-evidence-v1',
+        suite: 'qa-engineering-suite',
+        version: '0.7.0',
+        taskId: 'T-900',
+        verdict: 'PASS',
+        checks: [{ id: 'task-check-1', title: 'npm run build', status: 'passed', required: true }],
+      }),
+    })
+    assert.equal(taskReview.isError, false)
+    assert.equal(taskReview.value.verdict, 'FAIL')
+    assert.deepEqual(taskReview.value.scopeViolations, ['outside.txt'])
+    assert.match(textOf(taskReview), /Task review/)
   } finally {
     await ctx.fiber.dispose()
   }

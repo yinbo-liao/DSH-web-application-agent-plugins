@@ -250,6 +250,16 @@ python dsh-plugins/qa-engineering-suite/scripts/qa_gate.py --root . --profile qu
 
 # install the real DSH Cordis plugin locally (package lives in a repo subdirectory)
 dsh plugin --profile web add file:C:/path/to/structure_project/dsh-plugins/dsh-qa-engineering-suite
+
+# v0.7: task/Team Relay verification (dry-run first; write scope enforced after checks)
+python dsh-plugins/qa-engineering-suite/scripts/qa_task_verify.py --root . --task T-002
+python dsh-plugins/qa-engineering-suite/scripts/qa_task_verify.py --root . --task T-002 --run \
+  --report-file .teamrelay/reports/T-002-candidate.json --json
+
+# v0.7: self-contained evidence for Cordis qa_evidence_read / render_report parity
+python dsh-plugins/qa-engineering-suite/scripts/assemble_evidence.py --root .
+python dsh-plugins/qa-engineering-suite/scripts/render_report.py --root .
+# merged output: artifacts/qa/merged-evidence.json
 ```
 
 `qa_gate` no longer inherits the full operator environment: only a cross-platform allowlist,

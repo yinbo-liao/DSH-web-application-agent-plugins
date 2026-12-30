@@ -47,12 +47,13 @@ test(
         'qa_profile_review',
         'qa_report_render',
         'qa_stack_snapshot',
+        'qa_task_review',
       ])
 
       const assembly = await ctx.systemPrompt.assemble()
       const section = assembly.sections.find(entry => entry.name === 'qa-engineering-suite:playbook')
       assert.ok(section, 'prompt section registered')
-      assert.match(section.text, /QA Engineering Suite v0\.6\.0/)
+      assert.match(section.text, /QA Engineering Suite v0\.7\.0/)
 
       const catalog = await ctx.skills.list({ cwd: process.cwd() })
       assert.ok(catalog.some(skill => skill.name === 'qa-engineering-suite'), 'embedded skill listed')

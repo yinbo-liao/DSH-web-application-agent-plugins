@@ -5,8 +5,8 @@
 
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { ADAPTERS, DIMENSIONS, PROFILES, analyzeEvidence, planGate, renderEvidenceMarkdown, stackSnapshot, validateProfileObject } from './model.js'
-import type { EvidenceSummary, GatePlanResult, ProfileName, StackSnapshotResult } from './model.js'
+import { ADAPTERS, DIMENSIONS, PROFILES, analyzeEvidence, planGate, renderEvidenceMarkdown, reviewTask, stackSnapshot, validateProfileObject } from './model.js'
+import type { EvidenceSummary, GatePlanResult, HostFacts, ProfileName, StackSnapshotResult, TaskReviewResult } from './model.js'
 
 const JSON_OUTPUT = {
   type: 'json' as const,
@@ -32,6 +32,14 @@ function parseJson<T = unknown>(raw: string, label: string): T {
 function parseDimensions(value: unknown): string[] | undefined {
   if (typeof value !== 'string' || value.trim() === '') return undefined
   return value.split(',').map(item => item.trim()).filter(item => item.length > 0)
+}
+
+function parseList(value: unknown): string[] | undefined {
+  if (typeof value !== 'string' || value.trim() === '') return undefined
+  return value
+    .split(/[\n,]+/)
+    .map(item => item.trim())
+    .filter(item => item.length > 0)
 }
 
 function renderPlanMarkdown(plan: GatePlanResult): string {
@@ -120,6 +128,15 @@ export function createGatePlanTool(defaultProfile: ProfileName): ToolDefinition 
       },
       include_network: { type: 'boolean', description: 'Show network audit checks as planned instead of skipped.' },
       include_e2e: { type: 'boolean', description: 'Show E2E checks as planned instead of skipped.' },
+      node_major: { type: 'number', description: 'Optional observed Node major version for host-fact-aware when-conditions.' },
+      available_paths: {
+        type: 'string',
+        description: 'Optional newline/comma list of existing repository paths (for pathExists conditions).',
+      },
+      available_commands: {
+        type: 'string',
+        description: 'Optional newline/comma list of commands available on PATH (for commandExists conditions).',
+      },
     },
     output: {
       schema: JSON_OUTPUT,
@@ -128,12 +145,19 @@ export function createGatePlanTool(defaultProfile: ProfileName): ToolDefinition 
     async execute(args) {
       const requested = asString(args.profile)
       const profileName = (PROFILES as readonly string[]).includes(requested) ? requested : defaultProfile
+      const hostFacts: HostFacts = {}
+      if (typeof args.node_major === 'number') hostFacts.nodeMajor = args.node_major
+      const paths = parseList(args.available_paths)
+      if (paths) hostFacts.paths = paths
+      const commands = parseList(args.available_commands)
+      if (commands) hostFacts.commands = commands
       return planGate({
         profileName,
         adapter: asString(args.adapter) || 'generic',
         profileJson: asString(args.profile_json) || undefined,
         includeNetwork: args.include_network === true,
         includeE2e: args.include_e2e === true,
+        ...(Object.keys(hostFacts).length > 0 ? { hostFacts } : {}),
       })
     },
   })
@@ -191,6 +215,72 @@ export function createProfileReviewTool(): ToolDefinition {
           requiredDimensions,
         },
       }
+    },
+  })
+}
+
+function renderTaskReviewMarkdown(review: TaskReviewResult): string {
+  const lines = [
+    `# Task review — ${review.taskId}: ${review.title}`,
+    '',
+    `Verdict: **${review.verdict}** · evidence: ${review.evidenceVerdict ?? 'not provided'}`,
+    `Changed files: ${review.changedFiles.join(', ') || 'none'}`,
+    `Write-scope violations: ${review.scopeViolations.join(', ') || 'none'}`,
+    `Failures: ${review.failures.join(', ') || 'none'}`,
+    `Required checks not skipped/passed: ${review.skippedRequired.join(', ') || 'none'}`,
+    '',
+    '| Required check | Matched | Evidence check | Status |',
+    '|---|---|---|---|',
+    ...review.requiredCheckCoverage.map(item =>
+      `| ${item.required.replaceAll('|', '\\|')} | ${item.matched} | ${item.evidenceId ?? '-'} | ${item.status} |`),
+  ]
+  if (review.acceptanceCriteria.length > 0) {
+    lines.push('', '## Acceptance criteria (coordinator sign-off required)', '')
+    lines.push(...review.acceptanceCriteria.map(item => `- [ ] ${item}`))
+  }
+  if (review.notes.length > 0) {
+    lines.push('', ...review.notes.map(note => `- ${note}`))
+  }
+  return lines.join('\n')
+}
+
+export function createTaskReviewTool(): ToolDefinition {
+  return defineTool({
+    name: 'qa_task_review',
+    description:
+      'Review a Team Relay/task task using caller-supplied acceptance criteria, required checks, write scope, ' +
+      'changed files and optional evidence JSON. Computes scope violations, required-check coverage and a verdict ' +
+      '(PASS/CONDITIONAL/FAIL). It does not inspect git/files or verify evidence independently.',
+    parameters: {
+      task_id: { type: 'string', description: 'Task id (e.g. T-002, SEC-001).' },
+      title: { type: 'string', description: 'Task title.' },
+      acceptance: { type: 'string', description: 'Newline-separated acceptance criteria.' },
+      required_checks: { type: 'string', description: 'Newline-separated required check commands.' },
+      write_scope: { type: 'string', description: 'Newline/comma-separated write-scope paths/globs.' },
+      changed_files: { type: 'string', description: 'Newline-separated changed repository paths.' },
+      scope_ignore: { type: 'string', description: 'Optional newline/comma extra scope-ignore globs.' },
+      evidence: {
+        type: 'string',
+        description: 'Optional evidence JSON: qa-task-evidence-v1, qa-evidence-v1 gate report, or merged evidence.',
+      },
+    },
+    output: {
+      schema: JSON_OUTPUT,
+      render: (_args, value) => text(renderTaskReviewMarkdown(value as TaskReviewResult)),
+    },
+    async execute(args) {
+      const evidenceText = asString(args.evidence)
+      const evidence = evidenceText.trim() === '' ? undefined : parseJson(evidenceText, 'evidence')
+      return reviewTask({
+        taskId: asString(args.task_id),
+        title: asString(args.title),
+        acceptance: asString(args.acceptance),
+        requiredChecks: asString(args.required_checks),
+        writeScope: asString(args.write_scope),
+        changedFiles: asString(args.changed_files),
+        scopeIgnore: asString(args.scope_ignore),
+        ...(evidence === undefined ? {} : { evidence }),
+      })
     },
   })
 }

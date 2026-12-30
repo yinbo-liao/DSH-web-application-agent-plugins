@@ -1,8 +1,8 @@
 # dsh-qa-engineering-suite
 
-Real DeepSeek Harness **Cordis plugin** (v0.6.0) for the QA Engineering Suite. It embeds the
-`qa-engineering-suite` skill, contributes a concise QA prompt section, and exposes five
-deterministic, side-effect-free tools for planning and evidence policy.
+Real DeepSeek Harness **Cordis plugin** (v0.7.0) for the QA Engineering Suite. It embeds the
+`qa-engineering-suite` skill, contributes a concise QA prompt section, and exposes six
+deterministic, side-effect-free tools for planning, task review and evidence policy.
 
 > Command execution, filesystem access, network and log verification stay with the host
 > shell/CI, DSH approvals and the sandbox. The plugin tools never read files, execute
@@ -33,16 +33,17 @@ The skill-only distribution remains available as `qa-engineering-suite.zip` /
 |---|---|
 | **Embedded skill** | `qa-engineering-suite` via `ctx.skills.register(...)` (optional `skills` service; plugin still loads without it). Content comes from bundled `skill/SKILL.md`; `resourceBase` points at `skill/` (references, scripts, schemas). |
 | **Prompt section** | `qa-engineering-suite:playbook` (order 950): dry-run/approval workflow, profile-driven gates, evidence policy and redaction rules. |
-| **Tools** | `qa_stack_snapshot`, `qa_gate_plan`, `qa_profile_review`, `qa_evidence_read`, `qa_report_render`. Each is pure/deterministic and returns JSON plus Markdown rendering. |
-| **Config** | `prompt`, `embeddedSkill`, per-tool booleans, `defaultProfile` (`quick\|full\|security\|e2e\|rag`), validated by schemastery. |
+| **Tools** | `qa_stack_snapshot`, `qa_gate_plan`, `qa_profile_review`, `qa_task_review`, `qa_evidence_read`, `qa_report_render`. Each is pure/deterministic and returns JSON plus Markdown rendering. |
+| **Config** | `prompt`, `embeddedSkill`, per-tool booleans (`taskReview` added in v0.7), `defaultProfile` (`quick\|full\|security\|e2e\|rag`), validated by schemastery. |
 
 ### Tools
 
 | Tool | Purpose |
 |---|---|
 | `qa_stack_snapshot` | Analyze user-supplied repository signals (paths/frameworks/manifests) and recommend an adapter plus missing signals/next steps. Does not inspect disk. |
-| `qa_gate_plan` | Build a dry-run check plan from `.qa-suite.yml` JSON or the built-in adapter catalog, including required dimensions and flag-skipped network/E2E checks. |
+| `qa_gate_plan` | Build a dry-run check plan from `.qa-suite.yml` JSON or the built-in adapter catalog, including required dimensions and flag-skipped network/E2E checks. Optional host facts (`node_major`, `available_paths`, `available_commands`) evaluate `when` conditions. |
 | `qa_profile_review` | Validate profile JSON (version, checks, profiles, dimensions, conditions) without file/path checks. |
+| `qa_task_review` | Review caller-supplied task acceptance/required checks/write scope/changed files/evidence JSON; computes scope violations, required-check coverage and PASS/CONDITIONAL/FAIL. Does not inspect git/files or verify evidence. |
 | `qa_evidence_read` | Validate `qa-evidence-v1` reports, compute dimension statuses and enforce required-dimension verdict policy (missing required => `CONDITIONAL`, failing required => `FAIL`). |
 | `qa_report_render` | Return the structured evidence summary plus a Markdown quality-gate report. |
 
@@ -53,8 +54,15 @@ python dsh-plugins/qa-engineering-suite/scripts/qa_gate.py --root . --init
 python dsh-plugins/qa-engineering-suite/scripts/qa_gate.py --root . --doctor
 python dsh-plugins/qa-engineering-suite/scripts/qa_gate.py --root . --profile quick       # dry run
 python dsh-plugins/qa-engineering-suite/scripts/qa_gate.py --root . --profile quick --run # after approval
-python dsh-plugins/qa-engineering-suite/scripts/render_report.py --root .
+python dsh-plugins/qa-engineering-suite/scripts/qa_gate.py --root . --profile full --run --task-id T-002
+python dsh-plugins/qa-engineering-suite/scripts/qa_task_verify.py --root . --task T-002    # dry run
+python dsh-plugins/qa-engineering-suite/scripts/qa_task_verify.py --root . --task T-002 --run --report-file .teamrelay/reports/T-002-candidate.json
+python dsh-plugins/qa-engineering-suite/scripts/assemble_evidence.py --root .             # merged-evidence.json
+python dsh-plugins/qa-engineering-suite/scripts/render_report.py --root .                  # also writes merged-evidence.json
 ```
+
+Feed `artifacts/qa/merged-evidence.json` to `qa_evidence_read` / `qa_report_render` so the
+plugin verdict matches `render_report.py` (which merges perf/load/explain artifacts).
 
 ## Evidence and safety
 
@@ -102,7 +110,7 @@ dsh-qa-engineering-suite/
 ├── lib/                    # compiled ESM plugin (committed)
 ├── skill/                  # embedded qa-engineering-suite skill (built from source bundle)
 ├── schemas/                # profile and evidence JSON schemas
-├── templates/              # example .qa-suite.yml profiles (fastapi-react, generic)
+├── templates/              # example .qa-suite.yml profiles, structure_project check templates, header checker
 ├── docs/                   # tool reference and operational notes
 ├── tests/                  # stub tests + optional real-profile integration test
 └── src/                    # TypeScript source
@@ -110,7 +118,7 @@ dsh-qa-engineering-suite/
 
 ## Limitations
 
-- The five tools are planning/analysis only; they do not run tests or verify evidence.
+- The six tools are planning/analysis/review only; they do not run tests, inspect git/files or verify evidence. Acceptance criteria always require coordinator sign-off; write-scope checks use caller-supplied changed files or the Python `qa_task_verify.py` script.
 - `resolved` skill registration depends on the host profile mounting `@deepseek-ai/dsh-skill`
   and `@deepseek-ai/dsh-tool-skill`; without `ctx.skills` the plugin still registers tools and
   prompt, and the skill remains usable from `.dsh/skills/`.

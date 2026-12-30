@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
                             "detail": f"matched {len(value)}-char token [REDACTED]",
                         })
     ok = not findings
-    payload = {"suite": "qa-engineering-suite", "version": "0.6.0", "root": str(root), "scannedFiles": scanned,
+    payload = {"suite": "qa-engineering-suite", "version": "0.7.0", "root": str(root), "scannedFiles": scanned,
                "findings": findings, "ok": ok}
     if args.json:
         print(json.dumps(payload, indent=2))
@@ -86,3 +86,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

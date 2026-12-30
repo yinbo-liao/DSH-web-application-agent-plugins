@@ -1,6 +1,6 @@
 {
   "name": "dsh-qa-engineering-suite",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "QA engineering suite for DeepSeek Harness: embeds the qa-engineering-suite skill, contributes a QA playbook prompt section, and exposes side-effect-free planning/profile/evidence tools.",
   "type": "module",
   "main": "lib/index.js",

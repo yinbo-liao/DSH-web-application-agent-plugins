@@ -193,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", help="repository root (defaults to cwd/parent with .qa-suite.yml or backend/frontend)")
     parser.add_argument("--profile", choices=PROFILES, default="quick")
     parser.add_argument("--profile-file", help="explicit .qa-suite.yml/.json path (relative to root unless absolute)")
+    parser.add_argument("--task-id", help="optional Team Relay/task id recorded in evidence metadata (e.g. T-002)")
     parser.add_argument("--init", action="store_true", help="write a detected .qa-suite.yml profile and exit")
     parser.add_argument("--force", action="store_true", help="with --init, overwrite an existing profile")
     parser.add_argument("--doctor", action="store_true", help="validate the project profile and exit")
@@ -205,6 +206,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     root = find_root(args.root)
+    if args.task_id is not None and not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$", args.task_id):
+        print("task-id must match ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$", file=sys.stderr)
+        return 2
 
     if args.init:
         path, profile, wrote = init_profile(root, force=args.force)
@@ -345,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
         "profileSource": profile_source,
         "profileFile": str(profile_path) if profile_path else None,
         "profileSha256": _sha256_file(profile_path) if profile_path else None,
+        **({"taskId": args.task_id} if args.task_id else {}),
         "requiredDimensions": required_dimensions,
         "root": str(root),
         "platform": platform.platform(),
@@ -373,6 +378,10 @@ def main(argv: list[str] | None = None) -> int:
             f"- root: `{root}`",
             f"- commit: `{git_meta['commit']}` (gitDirty={git_meta['gitDirty']})",
             f"- profile: `{args.profile}` (`{profile_source}`)",
+            *(
+                [f"- task id: `{args.task_id}`"]
+                if args.task_id else []
+            ),
             f"- required dimensions: {', '.join(required_dimensions) or 'none'}",
             f"- overall: **{overall}**",
             f"- dryRun: {not args.run}", "",
@@ -396,6 +405,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"QA Engineering Suite {SUITE_VERSION} - profile={args.profile} "
             f"overall={overall} dryRun={not args.run} source={profile_source}"
+            + (f" task={args.task_id}" if args.task_id else "")
         )
         if required_dimensions:
             print(f"  required dimensions: {', '.join(required_dimensions)}")

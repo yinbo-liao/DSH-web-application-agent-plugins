@@ -12,6 +12,7 @@
         stackSnapshot: true
         gatePlan: true
         profileReview: true
+        taskReview: true
         evidenceRead: true
         reportRender: true
         defaultProfile: quick

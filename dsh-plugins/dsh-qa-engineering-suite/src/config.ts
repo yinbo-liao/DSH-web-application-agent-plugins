@@ -3,7 +3,7 @@
 import Schema from '@deepseek-ai/schemastery'
 
 export const PLUGIN_NAME = 'qa-engineering-suite'
-export const PLUGIN_VERSION = '0.6.0'
+export const PLUGIN_VERSION = '0.7.0'
 
 export type ProfileName = 'quick' | 'full' | 'security' | 'e2e' | 'rag'
 const PROFILES: readonly string[] = ['quick', 'full', 'security', 'e2e', 'rag']
@@ -14,6 +14,7 @@ export interface QaSuiteConfig {
   stackSnapshot?: boolean
   gatePlan?: boolean
   profileReview?: boolean
+  taskReview?: boolean
   evidenceRead?: boolean
   reportRender?: boolean
   defaultProfile?: ProfileName
@@ -27,6 +28,7 @@ export const Config = Schema.object({
   stackSnapshot: Schema.boolean().default(true).description('Register qa_stack_snapshot.'),
   gatePlan: Schema.boolean().default(true).description('Register qa_gate_plan.'),
   profileReview: Schema.boolean().default(true).description('Register qa_profile_review.'),
+  taskReview: Schema.boolean().default(true).description('Register qa_task_review.'),
   evidenceRead: Schema.boolean().default(true).description('Register qa_evidence_read.'),
   reportRender: Schema.boolean().default(true).description('Register qa_report_render.'),
   defaultProfile: Schema.string().default('quick').description('Default gate profile: quick | full | security | e2e | rag.'),
@@ -43,6 +45,7 @@ export function resolveConfig(config: QaSuiteConfig): ResolvedQaSuiteConfig {
     stackSnapshot: config.stackSnapshot ?? true,
     gatePlan: config.gatePlan ?? true,
     profileReview: config.profileReview ?? true,
+    taskReview: config.taskReview ?? true,
     evidenceRead: config.evidenceRead ?? true,
     reportRender: config.reportRender ?? true,
     defaultProfile,
