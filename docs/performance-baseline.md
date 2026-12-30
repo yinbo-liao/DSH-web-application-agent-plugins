@@ -251,3 +251,29 @@ defaults (`AI_USER_DAILY_QUOTA=200`, `AI_PROJECT_DAILY_QUOTA=1000`).
 - Full backend suite: **267 tests** pass; Playwright seeded E2E **8/8** pass after the
   Fit-up/Final server-pagination changes. Local evidence copies:
   `.teamrelay/logs/wave-c/{perf,load-test,postgres-explain}-report.json` (ignored).
+
+## Wave D — operations refresh (2026-12-30)
+
+**Base:** `7aedff2` (Wave C) + Wave D changes; PostgreSQL 18 disposable cluster, Alembic head
+(including `background_jobs`), `seed_e2e.py --allow-postgres-test --bulk 2000` (2001 joints/
+materials). AI per-minute limits raised for the smoke/load runs; production quotas remain defaults.
+
+- Backup/restore drill: **PASS** — `backup_restore_drill.py` dumped and restored 18 tables
+  (dump 707,989 bytes; dump SHA-256 `8c21449995074c18e66b86161d3a6da17c58490c11823459024a4f02c3acb81b`;
+  report `artifacts/qa/backup-restore-report.json` SHA-256
+  `B98CDCF7CC43A2D1B46F58ECA34040458F0ECA7097CA163DC7F09F91E3E44C43`).
+- `perf_smoke.py --iterations 10`: **PASS** — health p95 3.2 ms, projects 7.8 ms,
+  master-joint 14.4 ms, material 14.4 ms, data-quality 9.0 ms, assistant 160.1 ms.
+- `load_test.py --workers 4 --requests 100`: **PASS** — 86/86, 0 errors, 41.52 req/s;
+  p95 master-joint 172.3 ms, material 149.7 ms, data-quality 147.3 ms, assistant 254.3 ms.
+- `postgres_explain.py`: **PASS** — master-joint page 0.119 ms, material page 0.293 ms,
+  unique lookup 0.043 ms, final accepted count 0.052 ms; required indexes present.
+- Refreshed report hashes:
+  - `perf-report.json` — `535369BD6860739AC5B6E4CFEE2D38CD5E5E1067D2E6FD9A16B8020ECBF54144`
+  - `load-test-report.json` — `442281F99155D6C7362052EC90032FB278449DA7241E26074A23882F35EC68FA`
+  - `postgres-explain-report.json` — `885299C1DD266E4E4A455B89B0C1A41F43B9934A111BC4267817A48A0C85D1E9`
+- Operations evidence: request logs are JSON (no tokens/bodies), `/metrics` includes HTTP
+  counters/histogram, durable jobs API + `ASYNC_JOBS` opt-in, hashed Python lockfile and audit
+  gates; see `docs/wave-d-operations-report.md`, `docs/release-checklist.md`,
+  `docs/supply-chain.md`, `docs/background-jobs.md`, `docs/security-exceptions.md` and local
+  `.teamrelay/logs/wave-d/` (ignored).
