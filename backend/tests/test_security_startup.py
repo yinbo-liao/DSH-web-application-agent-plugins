@@ -102,7 +102,10 @@ def test_startup_event_fails_fast_on_insecure_production_config(monkeypatch):
         asyncio.run(app_main.startup_event())
 
 
-def test_ensure_default_users_flags_seed_password(db_session, monkeypatch):
+def test_ensure_default_users_flags_seed_password(admin_token, db_session, monkeypatch):
+    # Depend on the session admin fixture explicitly: it starts the app (tables
+    # + seeded admin) and rotates the seed password to TEST_ADMIN_PASSWORD so
+    # this test is independent of collection/execution order.
     from app import main as app_main
     from app.models import User
     from tests.conftest import TEST_ADMIN_PASSWORD

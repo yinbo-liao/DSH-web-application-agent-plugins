@@ -125,7 +125,8 @@ same guard.
 | `DB_POOL_TIMEOUT` | `30` | Pool checkout timeout |
 | `SQL_ECHO` | `false` | Log SQL statements |
 | `HOST` / `PORT` | `0.0.0.0` / `8000` | Used by the start scripts |
-| `REDIS_URL` | unset | Redis cache; falls back to in-memory |
+| `REDIS_URL` | unset | Redis cache + shared sliding-window rate limits/quotas; falls back lazily to in-memory when unreachable (retry every 30 s) |
+| `TRUSTED_PROXIES` | `127.0.0.1,::1` | Comma-separated IPs/CIDRs trusted to set `X-Forwarded-For`; untrusted peers cannot spoof client IPs |
 | `ENABLE_HSTS` | `false` | Force HSTS header off-TLS |
 
 ### Bootstrap and auth
@@ -141,10 +142,31 @@ same guard.
 | `AI_RATE_LIMIT` | `30` | Per-user `/ai/*` requests per 60 s |
 | `AI_ASSISTANT_RATE_LIMIT` | `30` | Per-user `/ai/assistant/*` requests per 60 s |
 | `IDEMPOTENCY_TTL_HOURS` | `24` | Replay window for durable `Idempotency-Key` records (`idempotency_records`) |
+| `SESSION_COOKIE_NAME` | `mpdms_session` | HttpOnly browser session cookie name (JWT) |
+| `CSRF_COOKIE_NAME` | `mpdms_csrf` | Readable double-submit CSRF cookie name (send `X-CSRF-Token` on cookie-authenticated mutations) |
+| `SESSION_COOKIE_SECURE` | auto (production/HTTPS) | Force `Secure` on session/CSRF cookies |
+| `SESSION_COOKIE_SAMESITE` | `lax` | `lax` or `strict` cookie SameSite policy |
+| `UPLOAD_MAX_BYTES` | `15728640` (15 MB) | Maximum upload size; larger files return `413` (alias `MAX_UPLOAD_BYTES`) |
+| `UPLOAD_MAX_ROWS` | `10000` | Maximum parsed rows per upload; larger files return `400` (alias `MAX_UPLOAD_ROWS`) |
+| `AUDIT_RETENTION_DAYS` | `365` | Retention window used by `backend/scripts/audit_logs_admin.py prune`; see [`audit-log-retention.md`](audit-log-retention.md) |
 
 Access tokens carry a `ver` claim tied to `users.token_version`; `POST
 /api/v1/logout`, password change, and admin password reset revoke every token
-for the account. See [`threat-model.md`](threat-model.md).
+for the account. Browser sessions use the HttpOnly `mpdms_session` cookie plus
+double-submit CSRF; explicit `Authorization: Bearer` remains supported for API
+clients/tests (see [`adr/0001-session-cookie-csrf.md`](adr/0001-session-cookie-csrf.md)).
+See [`threat-model.md`](threat-model.md).
+
+Behind nginx, forward client metadata and run Uvicorn with proxy headers
+explicitly, trusting only the proxy address/network:
+
+```powershell
+# nginx already sends X-Real-IP, X-Forwarded-For, X-Forwarded-Proto
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 `
+  --proxy-headers --forwarded-allow-ips "127.0.0.1"
+# Set TRUSTED_PROXIES to the same proxy IP/CIDR (e.g. Docker bridge subnet),
+# never "*", so client-supplied X-Forwarded-For values are ignored.
+```
 
 ### Database migrations
 
@@ -178,6 +200,18 @@ migrate the data manually first — do not stamp a divergent schema.
 | `AI_MAX_RETRIES` | `3` | Bounded attempts for transient timeouts/429/5xx |
 | `AI_RETRY_BASE_SECONDS` / `AI_RETRY_MAX_SECONDS` | `1` / `4` | Exponential backoff base/cap with equal jitter (legacy routes cap at 8) |
 | `AI_ALLOW_MOCK` | `true` (dev only) | Legacy `/ai/*` mock output. Production startup fails unless explicitly `false`; both compose files set `false` |
+| `AI_USER_DAILY_QUOTA` | `200` | Daily per-user AI request quota (UTC day, Redis-backed when available, `0` disables; alias `AI_USER_QUOTA`); exceeded returns `429` with `Retry-After` |
+| `AI_PROJECT_DAILY_QUOTA` | `1000` | Daily per-project AI request quota (`0` disables; alias `AI_PROJECT_QUOTA`) |
+| `AI_MAX_RESPONSE_TOKENS` | `2000` | Cap on per-call legacy `/ai/*` `max_tokens` |
+| `AI_MAX_TOOL_RESULT_CHARS` | `4000` | Cap on tool-result text sent back to the assistant model |
+| `AI_MAX_RECORD_SNIPPET_CHARS` | `700` | Cap on each retrieved record snippet included in assistant context |
+| `AI_MAX_CONTEXT_VALUE_CHARS` | `400` | Cap on legacy context values; secret/env-like keys are omitted |
+| `AI_MAX_TOKENS_PER_REQUEST` | `8000` | Total assistant token budget; once exceeded, further tool rounds are skipped |
+| `AI_MAX_TOOL_ROUNDS` | `3` | Maximum assistant tool-call rounds per request |
+
+Each AI request writes a metadata-only `ai_request` row to the durable
+`audit_logs` table (user/project/endpoint/model/tokens/duration/fallback/status;
+no prompt or response content).
 
 The remaining `AI_*` knobs (RAG, memory, tool rounds, fuzzy threshold) are listed in `CLAUDE.md`.
 

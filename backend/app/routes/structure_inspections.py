@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Header, HTTPException, status, Query, UploadFile, File, Body
+from fastapi import APIRouter, Depends, Header, HTTPException, status, Query, UploadFile, File, Body, Response
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from sqlalchemy.orm import Session
 from sqlalchemy import and_, or_, func
@@ -11,18 +11,20 @@ import io
 import logging
 import os
 import json
+import hashlib
 import pandas as pd
-from datetime import datetime
-from app.database import get_db
+from datetime import datetime, timedelta
+from app.database import get_db, SessionLocal
 from app.idempotency import idempotent_route
 
 from app.utils.ndt_report_validator import validate_ndt_report_number, is_valid_ndt_report_number, suggest_correction
+from app.utils.uploads import prepare_upload, enforce_row_limit
 
 from app.models import (
     StructureMasterJointList, StructureMaterialRegister,
     StructureFitUpInspection, StructureFinalInspection, StructureNDTRequest,
     NDTTest, StructureNDTStatusRecord, WPSRegister, WelderRegister, NDTRequirement,
-    User as UserModel, Project as ProjectModel, NDTTypes
+    User as UserModel, Project as ProjectModel, NDTTypes, AuditLog
 )
 from app.schemas import (
     StructureMasterJoint as StructureMasterJointSchema, StructureMasterJointCreate,
@@ -48,46 +50,165 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Simple file-based audit logging (JSON Lines per entity)
+# Durable, hash-chained audit logging (SEC-006)
+_AUDIT_SENSITIVE_KEY_MARKERS = (
+    "password", "passwd", "secret", "token", "authorization", "cookie",
+    "csrf", "api_key", "apikey", "hash", "session", "credential",
+    "private_key", "access_key",
+)
+_AUDIT_MAX_STRING = 500
+_AUDIT_MAX_DEPTH = 6
+
+
 def _audit_snapshot(obj):
     try:
         return {c.name: getattr(obj, c.name) for c in obj.__table__.columns}
     except Exception:
         return {}
 
-def _audit_write(kind: str, entry: dict):
-    try:
-        base_dir = os.path.dirname(os.path.dirname(__file__))
-        log_dir = os.path.join(base_dir, "logs")
-        os.makedirs(log_dir, exist_ok=True)
-        date_tag = datetime.utcnow().strftime('%Y-%m-%d')
-        path = os.path.join(log_dir, f"{date_tag}.log")
-        line = (
-            f"{entry.get('ts')} [{kind}] {entry.get('action')} "
-            f"id={entry.get('id')} project_id={entry.get('project_id')} user={entry.get('user')} "
-            f"before={json.dumps(entry.get('before', {}), default=str)} "
-            f"after={json.dumps(entry.get('after', {}), default=str)}\n"
-        )
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(line)
-    except Exception:
-        pass
 
-def _audit(kind: str, action: str, user, before=None, after=None, record_id: Optional[int] = None, project_id: Optional[int] = None):
+def _audit_redact(value, depth: int = 0):
+    """Recursively drop sensitive keys and cap size/depth for audit details."""
+    if depth > _AUDIT_MAX_DEPTH:
+        return "[truncated]"
+    if isinstance(value, dict):
+        result = {}
+        for key, item in value.items():
+            key_text = str(key)
+            lowered = key_text.lower()
+            if any(marker in lowered for marker in _AUDIT_SENSITIVE_KEY_MARKERS):
+                result[key_text] = "[redacted]"
+            else:
+                result[key_text] = _audit_redact(item, depth + 1)
+        return result
+    if isinstance(value, (list, tuple, set)):
+        return [_audit_redact(item, depth + 1) for item in list(value)[:200]]
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str):
+        return value if len(value) <= _AUDIT_MAX_STRING else value[:_AUDIT_MAX_STRING] + "[truncated]"
+    if hasattr(value, "__table__"):
+        return "[object]"
+    return value
+
+
+def compute_audit_hash(
+    prev_hash: Optional[str],
+    timestamp,
+    actor: Optional[str],
+    action: str,
+    entity: str,
+    record_id: Optional[int],
+    project_id: Optional[int],
+    details: dict,
+) -> str:
+    """Canonical SHA-256 chain hash over previous hash + audit fields."""
+    ts_text = timestamp.isoformat() if isinstance(timestamp, datetime) else str(timestamp)
+    canonical_details = json.dumps(
+        details or {}, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str
+    )
+    payload = "\n".join(
+        [
+            prev_hash or ("0" * 64),
+            ts_text,
+            actor or "",
+            action or "",
+            entity or "",
+            "" if record_id is None else str(record_id),
+            "" if project_id is None else str(project_id),
+            canonical_details,
+        ]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _audit_write_db(
+    db: Session,
+    *,
+    entity: str,
+    action: str,
+    actor: Optional[str],
+    details: Optional[dict] = None,
+    record_id: Optional[int] = None,
+    project_id: Optional[int] = None,
+    timestamp: Optional[datetime] = None,
+):
+    ts = timestamp or datetime.utcnow()
+    if isinstance(ts, str):
+        try:
+            ts = datetime.fromisoformat(ts.replace("Z", "+00:00")).replace(tzinfo=None)
+        except ValueError:
+            ts = datetime.utcnow()
+    last = db.query(AuditLog).order_by(AuditLog.id.desc()).first()
+    prev_hash = last.entry_hash if last is not None else ("0" * 64)
+    entry_hash = compute_audit_hash(
+        prev_hash, ts, actor, action, entity, record_id, project_id, details or {}
+    )
+    row = AuditLog(
+        timestamp=ts,
+        actor=actor,
+        action=action,
+        entity=entity,
+        record_id=record_id,
+        project_id=project_id,
+        details=details or {},
+        prev_hash=prev_hash,
+        entry_hash=entry_hash,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _audit_write(kind: str, entry: dict, db: Optional[Session] = None):
+    owns_session = db is None
+    session = db
+    try:
+        if session is None:
+            session = SessionLocal()
+        return _audit_write_db(
+            session,
+            entity=kind,
+            action=entry.get("action") or "unknown",
+            actor=entry.get("user"),
+            details={
+                "before": _audit_redact(entry.get("before")),
+                "after": _audit_redact(entry.get("after")),
+            },
+            record_id=entry.get("id"),
+            project_id=entry.get("project_id"),
+            timestamp=entry.get("ts"),
+        )
+    finally:
+        if owns_session and session is not None:
+            session.close()
+
+
+def _audit(
+    kind: str,
+    action: str,
+    user,
+    before=None,
+    after=None,
+    record_id: Optional[int] = None,
+    project_id: Optional[int] = None,
+    db: Optional[Session] = None,
+):
     try:
         entry = {
-            "ts": datetime.utcnow().isoformat(),
+            "ts": datetime.utcnow(),
             "entity": kind,
             "action": action,
             "id": record_id,
             "project_id": project_id,
-            "user": getattr(user, "email", None),
+            "user": getattr(user, "email", None) or "system",
             "before": before,
             "after": after,
         }
-        _audit_write(kind, entry)
+        _audit_write(kind, entry, db=db)
     except Exception:
-        pass
+        logger.warning("Audit log write failed for %s/%s", kind, action, exc_info=True)
 
 def _trigger_ndt_sync_by_final_id(db: Session, final_id: int):
     """
@@ -154,35 +275,100 @@ def _trigger_ndt_sync_by_final_id(db: Session, final_id: int):
     except Exception as e:
         logging.error(f"Error triggering NDT sync: {e}")
 
-# Audit log endpoints (admin-only)
+# Audit log endpoints (admin-only, DB-backed with pagination)
+def _audit_row_payload(row: AuditLog) -> dict:
+    details = row.details if isinstance(row.details, dict) else {}
+    return {
+        "id": row.id,
+        "timestamp": row.timestamp.isoformat() if row.timestamp else None,
+        "actor": row.actor,
+        "action": row.action,
+        "entity": row.entity,
+        "record_id": row.record_id,
+        "project_id": row.project_id,
+        "details": details,
+        "prev_hash": row.prev_hash,
+        "entry_hash": row.entry_hash,
+    }
+
+
 @router.get("/audit-logs/dates")
 def list_audit_log_dates(
-    current_user: UserModel = Depends(require_admin)
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(require_admin),
 ):
-    base_dir = os.path.dirname(os.path.dirname(__file__))
-    log_dir = os.path.join(base_dir, "logs")
-    try:
-        files = os.listdir(log_dir)
-    except Exception:
-        files = []
-    dates = [f.replace('.log','') for f in files if f.endswith('.log')]
-    return sorted(dates)
+    rows = db.query(func.date(AuditLog.timestamp)).distinct().all()
+    return sorted(str(row[0]) for row in rows if row[0] is not None)
+
+
+@router.get("/audit-logs")
+def list_audit_logs(
+    date: Optional[str] = Query(None, description="Filter YYYY-MM-DD"),
+    project_id: Optional[int] = Query(None),
+    skip: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(require_admin),
+):
+    query = db.query(AuditLog)
+    if date is not None:
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
+            raise HTTPException(status_code=400, detail="Invalid date format")
+        start = datetime.strptime(date, "%Y-%m-%d")
+        query = query.filter(AuditLog.timestamp >= start, AuditLog.timestamp < start + timedelta(days=1))
+    if project_id is not None:
+        query = query.filter(AuditLog.project_id == project_id)
+    total = query.count()
+    rows = (
+        query.order_by(AuditLog.timestamp.desc(), AuditLog.id.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    return {
+        "items": [_audit_row_payload(row) for row in rows],
+        "total": total,
+        "skip": skip,
+        "limit": limit,
+    }
+
 
 @router.get("/audit-logs/{date}")
 def get_audit_log_by_date(
     date: str,
-    current_user: UserModel = Depends(require_admin)
+    skip: int = Query(0, ge=0),
+    limit: int = Query(500, ge=1, le=1000),
+    db: Session = Depends(get_db),
+    current_user: UserModel = Depends(require_admin),
 ):
     # rudimentary validation YYYY-MM-DD
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", date):
         raise HTTPException(status_code=400, detail="Invalid date format")
-    base_dir = os.path.dirname(os.path.dirname(__file__))
-    path = os.path.join(base_dir, "logs", f"{date}.log")
-    if not os.path.exists(path):
-        return PlainTextResponse("", status_code=200)
-    with open(path, "r", encoding="utf-8") as f:
-        content = f.read()
-    return PlainTextResponse(content, status_code=200)
+    start = datetime.strptime(date, "%Y-%m-%d")
+    query = db.query(AuditLog).filter(
+        AuditLog.timestamp >= start, AuditLog.timestamp < start + timedelta(days=1)
+    )
+    total = query.count()
+    rows = (
+        query.order_by(AuditLog.timestamp, AuditLog.id)
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    lines = []
+    for row in rows:
+        payload = _audit_row_payload(row)
+        details = payload.get("details") or {}
+        lines.append(
+            f"{payload['timestamp']} [{row.entity}] {row.action} "
+            f"id={row.record_id} project_id={row.project_id} user={row.actor} "
+            f"details={json.dumps(details, default=str, sort_keys=True)}\n"
+        )
+    return PlainTextResponse(
+        "".join(lines),
+        status_code=200,
+        headers={"X-Total-Count": str(total)},
+    )
 
 # Structure Master Joint List Routes
 @router.get("/structure/master-joint-list", response_model=List[StructureMasterJointSchema])
@@ -340,15 +526,11 @@ def upload_structure_master_joint_list(
         raise HTTPException(status_code=404, detail="Project not found")
     ensure_project_access(db, current_user, project_id)
 
-    allowed_types = ['text/csv', 'application/vnd.ms-excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']
-    if (file.content_type not in allowed_types) and (not file.filename.endswith(('.csv', '.xlsx', '.xls'))):
-        raise HTTPException(status_code=400, detail="File must be CSV or Excel format")
-    
-    try:
-        raw = file.file.read()
-        if len(raw) > 20 * 1024 * 1024:
-            raise HTTPException(status_code=400, detail="File too large (max 20MB)")
+    payload = prepare_upload(file)
+    raw = payload.raw
+    name = payload.filename.lower()
 
+    try:
         def decode_csv(data: bytes) -> str:
             for encoding in ('utf-8-sig', 'utf-16', 'cp1252'):
                 try:
@@ -393,7 +575,6 @@ def upload_structure_master_joint_list(
             return float(text) if text not in ('', '-', '.') else None
 
         records: List[dict] = []
-        name = (file.filename or '').lower()
         if name.endswith('.csv'):
             content = decode_csv(raw)
             sample = content[:2048]
@@ -412,8 +593,15 @@ def upload_structure_master_joint_list(
                     delimiter = '\t' if '\t' in sample else ','
             records = list(csv.DictReader(io.StringIO(content), delimiter=delimiter))
         else:
-            df = pd.read_excel(io.BytesIO(raw))
+            engine = 'openpyxl' if payload.extension == '.xlsx' else 'xlrd'
+            try:
+                df = pd.read_excel(io.BytesIO(raw), engine=engine)
+            except ImportError:
+                raise HTTPException(status_code=400, detail=f"Excel parsing requires '{engine}' for {payload.extension}")
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Failed to parse Excel ({payload.extension}): {exc}")
             records = df.to_dict(orient='records')
+        enforce_row_limit(records)
 
         syn = {
             'draw_no': ['draw_no', 'drawing_no'],
@@ -628,19 +816,10 @@ def upload_structure_material_register(
         raise HTTPException(status_code=404, detail="Project not found")
     ensure_project_access(db, current_user, project.id)
     
-    allowed_types = [
-        'text/csv',
-        'application/vnd.ms-excel',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    ]
-    if (file.content_type not in allowed_types) and (not file.filename.endswith(('.csv', '.xlsx', '.xls'))):
-        raise HTTPException(status_code=400, detail="File must be CSV or Excel format")
-    raw = file.file.read()
-    if len(raw) > 20 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File too large (max 20MB)")
-    
+    payload = prepare_upload(file)
+    raw = payload.raw
     records: List[dict] = []
-    name = (file.filename or '').lower()
+    name = payload.filename.lower()
     if name.endswith('.csv'):
         content = raw.decode('utf-8', errors='ignore').lstrip('\ufeff')
         if (not content.strip()) or (raw[:2] in (b'\xff\xfe', b'\xfe\xff')):
@@ -665,13 +844,13 @@ def upload_structure_material_register(
                     records = df.to_dict(orient='records')
                 except Exception as e:
                     raise HTTPException(status_code=400, detail=f"Failed to parse CSV: {str(e)}")
-    elif name.endswith('.xlsx') or name.endswith('.xlsm'):
+    elif name.endswith('.xlsx'):
         try:
             df = pd.read_excel(io.BytesIO(raw), engine='openpyxl')
         except ImportError:
-            raise HTTPException(status_code=400, detail="Excel parsing requires 'openpyxl' for .xlsx/.xlsm")
+            raise HTTPException(status_code=400, detail="Excel parsing requires 'openpyxl' for .xlsx")
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Failed to parse Excel (.xlsx/.xlsm): {str(e)}")
+            raise HTTPException(status_code=400, detail=f"Failed to parse Excel (.xlsx): {str(e)}")
         records = df.to_dict(orient='records')
     elif name.endswith('.xls'):
         try:
@@ -682,8 +861,9 @@ def upload_structure_material_register(
             raise HTTPException(status_code=400, detail=f"Failed to parse Excel (.xls): {str(e)}")
         records = df.to_dict(orient='records')
     else:
-        raise HTTPException(status_code=400, detail="Unsupported file format. Use CSV, .xlsx, .xlsm, or .xls")
-    
+        raise HTTPException(status_code=400, detail="Unsupported file format. Use .csv, .xlsx, or .xls")
+    enforce_row_limit(records)
+
     def _norm_key(k: str) -> str:
         s = str(k or '').strip().lower().replace(' ', '_').lstrip('\ufeff')
         synonyms = {
@@ -2547,24 +2727,15 @@ def upload_wps_register(
         raise HTTPException(status_code=404, detail="Project not found")
     ensure_project_access(db, current_user, project_id)
 
-    allowed_types = [
-        'text/csv',
-        'application/vnd.ms-excel',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    ]
-    if (file.content_type not in allowed_types) and (not (file.filename or '').endswith(('.csv', '.xlsx', '.xls', '.xlsm'))):
-        raise HTTPException(status_code=400, detail="File must be CSV or Excel format")
-    raw = file.file.read()
-    if len(raw) > 20 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File too large (max 20MB)")
-
+    payload = prepare_upload(file)
+    raw = payload.raw
     records: List[dict] = []
-    name = (file.filename or '').lower()
+    name = payload.filename.lower()
     if name.endswith('.csv'):
         content = raw.decode('utf-8-sig', errors='ignore')
         if (not content.strip()) or (raw[:2] in (b'\xff\xfe', b'\xfe\xff')):
             try:
-                content = raw.decode('utf-16', errors='ignore').lstrip('﻿')
+                content = raw.decode('utf-16', errors='ignore').lstrip('\ufeff')
             except Exception:
                 pass
         sample = content[:1024]
@@ -2577,13 +2748,13 @@ def upload_wps_register(
                 records = list(csv.DictReader(io.StringIO(content), delimiter=delim))
             except Exception as e:
                 raise HTTPException(status_code=400, detail=f"Failed to parse CSV: {str(e)}")
-    elif name.endswith(('.xlsx', '.xlsm')):
+    elif name.endswith('.xlsx'):
         try:
             df = pd.read_excel(io.BytesIO(raw), engine='openpyxl')
         except ImportError:
-            raise HTTPException(status_code=400, detail="Excel parsing requires 'openpyxl' for .xlsx/.xlsm")
+            raise HTTPException(status_code=400, detail="Excel parsing requires 'openpyxl' for .xlsx")
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Failed to parse Excel (.xlsx/.xlsm): {str(e)}")
+            raise HTTPException(status_code=400, detail=f"Failed to parse Excel (.xlsx): {str(e)}")
         records = df.to_dict(orient='records')
     elif name.endswith('.xls'):
         try:
@@ -2594,10 +2765,11 @@ def upload_wps_register(
             raise HTTPException(status_code=400, detail=f"Failed to parse Excel (.xls): {str(e)}")
         records = df.to_dict(orient='records')
     else:
-        raise HTTPException(status_code=400, detail="Unsupported file format. Use CSV, .xlsx, .xlsm, or .xls")
+        raise HTTPException(status_code=400, detail="Unsupported file format. Use .csv, .xlsx, or .xls")
+    enforce_row_limit(records)
 
     def _norm_key(k: str) -> str:
-        s = str(k or '').strip().lower().replace(' ', '_').lstrip('﻿')
+        s = str(k or '').strip().lower().replace(' ', '_').lstrip('\ufeff')
         s = re.sub(r'[^a-z0-9_]', '', s)
         synonyms = {
             'wps': 'wps_no',
@@ -2849,24 +3021,15 @@ def upload_welder_register(
         raise HTTPException(status_code=404, detail="Project not found")
     ensure_project_access(db, current_user, project_id)
 
-    allowed_types = [
-        'text/csv',
-        'application/vnd.ms-excel',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    ]
-    if (file.content_type not in allowed_types) and (not (file.filename or '').endswith(('.csv', '.xlsx', '.xls', '.xlsm'))):
-        raise HTTPException(status_code=400, detail="File must be CSV or Excel format")
-    raw = file.file.read()
-    if len(raw) > 20 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File too large (max 20MB)")
-
+    payload = prepare_upload(file)
+    raw = payload.raw
     records: List[dict] = []
-    name = (file.filename or '').lower()
+    name = payload.filename.lower()
     if name.endswith('.csv'):
         content = raw.decode('utf-8-sig', errors='ignore')
         if (not content.strip()) or (raw[:2] in (b'\xff\xfe', b'\xfe\xff')):
             try:
-                content = raw.decode('utf-16', errors='ignore').lstrip('﻿')
+                content = raw.decode('utf-16', errors='ignore').lstrip('\ufeff')
             except Exception:
                 pass
         sample = content[:1024]
@@ -2879,13 +3042,13 @@ def upload_welder_register(
                 records = list(csv.DictReader(io.StringIO(content), delimiter=delim))
             except Exception as e:
                 raise HTTPException(status_code=400, detail=f"Failed to parse CSV: {str(e)}")
-    elif name.endswith(('.xlsx', '.xlsm')):
+    elif name.endswith('.xlsx'):
         try:
             df = pd.read_excel(io.BytesIO(raw), engine='openpyxl')
         except ImportError:
-            raise HTTPException(status_code=400, detail="Excel parsing requires 'openpyxl' for .xlsx/.xlsm")
+            raise HTTPException(status_code=400, detail="Excel parsing requires 'openpyxl' for .xlsx")
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"Failed to parse Excel (.xlsx/.xlsm): {str(e)}")
+            raise HTTPException(status_code=400, detail=f"Failed to parse Excel (.xlsx): {str(e)}")
         records = df.to_dict(orient='records')
     elif name.endswith('.xls'):
         try:
@@ -2896,10 +3059,11 @@ def upload_welder_register(
             raise HTTPException(status_code=400, detail=f"Failed to parse Excel (.xls): {str(e)}")
         records = df.to_dict(orient='records')
     else:
-        raise HTTPException(status_code=400, detail="Unsupported file format. Use CSV, .xlsx, .xlsm, or .xls")
+        raise HTTPException(status_code=400, detail="Unsupported file format. Use .csv, .xlsx, or .xls")
+    enforce_row_limit(records)
 
     def _norm_key(k: str) -> str:
-        s = str(k or '').strip().lower().replace(' ', '_').lstrip('﻿')
+        s = str(k or '').strip().lower().replace(' ', '_').lstrip('\ufeff')
         s = re.sub(r'[^a-z0-9_]', '', s)
         synonyms = {
             'welder_no': 'welder_no',

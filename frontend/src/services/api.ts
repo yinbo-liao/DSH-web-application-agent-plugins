@@ -26,16 +26,36 @@ import {
   AIConversationSummary
 } from '../types';
 
-// Configure axios defaults
+// Configure axios defaults. Browser sessions use the HttpOnly session cookie
+// set by /api/v1/login; credentials must be sent on every cross-origin request.
 axios.defaults.baseURL = process.env.REACT_APP_API_URL || '/api/v1';
 axios.defaults.headers.common['Content-Type'] = 'application/json';
+axios.defaults.withCredentials = true;
 
-// Request interceptor to add auth token
+const MUTATING_METHODS = new Set(['post', 'put', 'patch', 'delete']);
+
+function readCookie(name: string): string | null {
+  const prefix = `${name}=`;
+  const match = document.cookie.split('; ').find((part) => part.startsWith(prefix));
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match.slice(prefix.length));
+  } catch {
+    return match.slice(prefix.length);
+  }
+}
+
+// Request interceptor for double-submit CSRF on cookie-authenticated mutations.
+// The session JWT stays in the HttpOnly cookie and is never read by JavaScript.
 axios.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
+    const method = (config.method || 'get').toLowerCase();
+    if (MUTATING_METHODS.has(method)) {
+      const csrfToken = readCookie('mpdms_csrf');
+      if (csrfToken) {
+        config.headers = config.headers || {};
+        config.headers['X-CSRF-Token'] = csrfToken;
+      }
     }
     return config;
   },
@@ -52,7 +72,6 @@ axios.interceptors.response.use(
       return Promise.reject(error);
     }
     if (error.response?.status === 401) {
-      localStorage.removeItem('token');
       if (window.location.pathname !== '/login') {
         window.location.href = '/login';
       }

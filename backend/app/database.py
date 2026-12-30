@@ -46,12 +46,30 @@ else:
 
 # Create engine with proper connection pooling based on database type
 if "sqlite" in DATABASE_URL:
-    engine = create_engine(
-        DATABASE_URL,
-        connect_args={"check_same_thread": False},  # Needed for SQLite
-        poolclass=StaticPool,
-        echo=os.getenv("SQL_ECHO", "false").lower() == "true"
-    )
+    sqlite_echo = os.getenv("SQL_ECHO", "false").lower() == "true"
+    sqlite_connect_args = {"check_same_thread": False, "timeout": 30}
+    if ":memory:" in DATABASE_URL:
+        # In-memory SQLite must share its one connection across threads.
+        engine = create_engine(
+            DATABASE_URL,
+            connect_args=sqlite_connect_args,
+            poolclass=StaticPool,
+            echo=sqlite_echo,
+        )
+    else:
+        # File-backed SQLite gets a real pool: sharing a StaticPool connection
+        # across concurrent request threads causes "bad parameter or other API
+        # misuse" under parallel API calls (e.g. a browser screen loading
+        # several endpoints at once).
+        engine = create_engine(
+            DATABASE_URL,
+            connect_args=sqlite_connect_args,
+            poolclass=QueuePool,
+            pool_size=int(os.getenv("SQLITE_POOL_SIZE", "5")),
+            max_overflow=int(os.getenv("SQLITE_MAX_OVERFLOW", "10")),
+            pool_timeout=30,
+            echo=sqlite_echo,
+        )
 else:
     # PostgreSQL connection pooling configuration
     pool_size = int(os.getenv("DB_POOL_SIZE", "20"))

@@ -25,6 +25,9 @@ from app.services.rag_service import RagService, get_project_documents
 AI_MAX_TOOL_ROUNDS = max(0, int(os.getenv("AI_MAX_TOOL_ROUNDS", "3")))
 AI_MAX_TOKENS_PER_REQUEST = int(os.getenv("AI_MAX_TOKENS_PER_REQUEST", "8000"))
 AI_RAG_TOP_K = int(os.getenv("AI_RAG_TOP_K", "8"))
+# Tool results sent back to the model are capped (documented in docs/environments.md).
+AI_MAX_TOOL_RESULT_CHARS = max(100, int(os.getenv("AI_MAX_TOOL_RESULT_CHARS", "4000")))
+AI_MAX_RECORD_SNIPPET_CHARS = max(100, int(os.getenv("AI_MAX_RECORD_SNIPPET_CHARS", "700")))
 
 _SCAN_INTENT = {
     "typo", "typos", "mismatch", "mismatches", "error", "errors", "wrong",
@@ -129,13 +132,14 @@ def is_metric_intent(query: str) -> bool:
     return bool(_tokens(query) & _METRIC_INTENT)
 
 
-def _doc_payload(doc: Dict[str, Any], max_chars: int = 700) -> Dict[str, Any]:
+def _doc_payload(doc: Dict[str, Any], max_chars: Optional[int] = None) -> Dict[str, Any]:
+    limit = AI_MAX_RECORD_SNIPPET_CHARS if max_chars is None else max_chars
     return {
         "citation_id": doc["citation_id"],
         "entity": doc["entity"],
         "record_id": doc["record_id"],
         "label": doc["label"],
-        "text": sanitize_text(doc.get("text", ""), max_chars),
+        "text": sanitize_text(doc.get("text", ""), limit),
     }
 
 
@@ -415,7 +419,9 @@ def build_assistant_graph(db: Session, user: UserModel, project_id: int, llm: LL
             history.append({
                 "role": "tool",
                 "tool_call_id": call["id"],
-                "content": sanitize_text(json.dumps(result, default=str), 4000),
+                "content": sanitize_text(
+                    json.dumps(result, default=str), AI_MAX_TOOL_RESULT_CHARS
+                ),
             })
         return {
             "llm_history": history,

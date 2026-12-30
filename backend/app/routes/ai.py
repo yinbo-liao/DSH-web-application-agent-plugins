@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import random
+import time
 import httpx
 from app.cache import cache_get, cache_set
 from app.database import get_db
@@ -41,6 +42,7 @@ from app.services.ai_context import (
     format_context_data,
     sanitize_text,
 )
+from app.services.ai_quota import enforce_ai_quotas, record_ai_request_audit
 from app.services.backend_strategy_service import BackendStrategyService
 
 router = APIRouter()
@@ -72,21 +74,37 @@ def _ai_retry_delay_seconds(attempt: int) -> float:
     return min(base * (2 ** attempt), cap) * random.uniform(0.5, 1.0)
 
 
-def _enforce_ai_rate_limit(user) -> None:
-    """Per-user limit for the (potentially paid) LLM endpoints."""
+def _enforce_ai_rate_limit(user, project_id: Optional[int] = None) -> None:
+    """Per-user/minute limit plus per-user/project daily quota for LLM endpoints."""
     enforce_rate_limit(
         f"ai:{user.id}",
         limit_from_env("AI_RATE_LIMIT", 30),
         detail="AI rate limit exceeded. Please try again later.",
     )
+    enforce_ai_quotas(user.id, project_id)
 
 
-async def _post_chat(messages: List[dict], temperature: float = 0.7, max_tokens: int = 2000) -> str:
+def _max_response_tokens() -> int:
+    raw = os.getenv("AI_MAX_RESPONSE_TOKENS", "2000")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 2000
+    return value if value > 0 else 2000
+
+
+async def _post_chat(
+    messages: List[dict],
+    temperature: float = 0.7,
+    max_tokens: int = 2000,
+    usage_out: Optional[dict] = None,
+) -> str:
     """Call the chat completions API with bounded retries and exponential backoff."""
     headers = {
         "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
         "Content-Type": "application/json",
     }
+    max_tokens = max(1, min(int(max_tokens), _max_response_tokens()))
     payload = {
         "model": DEEPSEEK_MODEL,
         "messages": messages,
@@ -102,6 +120,11 @@ async def _post_chat(messages: List[dict], temperature: float = 0.7, max_tokens:
 
             if response.status_code == 200:
                 result = response.json()
+                if usage_out is not None:
+                    upstream_usage = result.get("usage") or {}
+                    usage_out["prompt_tokens"] = int(upstream_usage.get("prompt_tokens") or 0)
+                    usage_out["completion_tokens"] = int(upstream_usage.get("completion_tokens") or 0)
+                    usage_out["total_tokens"] = int(upstream_usage.get("total_tokens") or 0)
                 return result["choices"][0]["message"]["content"]
 
             # Retry only transient upstream failures.
@@ -120,11 +143,15 @@ async def _post_chat(messages: List[dict], temperature: float = 0.7, max_tokens:
     raise RuntimeError("AI service temporarily unavailable") from last_error
 
 
-async def generate_ai_summary(prompt: str, context_data: dict) -> str:
+async def generate_ai_summary(
+    prompt: str, context_data: dict, usage_out: Optional[dict] = None
+) -> str:
     """Generate an AI summary, falling back to deterministic mock output when allowed."""
     if not DEEPSEEK_API_KEY:
         if not AI_ALLOW_MOCK:
             raise RuntimeError("AI service is not configured")
+        if usage_out is not None:
+            usage_out["fallback"] = True
         return generate_mock_summary(context_data)
 
     prompt = sanitize_text(prompt, AI_MAX_MESSAGE_CHARS)
@@ -138,6 +165,8 @@ async def generate_ai_summary(prompt: str, context_data: dict) -> str:
     cached = cache_get(cache_key)
     if cached:
         try:
+            if usage_out is not None:
+                usage_out["fallback"] = False
             return json.loads(cached)["summary"]
         except Exception:
             pass
@@ -158,13 +187,17 @@ async def generate_ai_summary(prompt: str, context_data: dict) -> str:
                     "Provide a concise, factual analysis grounded only in the project data."
                 ),
             },
-        ])
+        ], usage_out=usage_out)
+        if usage_out is not None:
+            usage_out["fallback"] = False
         cache_set(cache_key, json.dumps({"summary": summary}), ttl=AI_SUMMARY_CACHE_TTL)
         return summary
     except Exception as exc:
         logger.warning("AI summary failed: %s", exc)
         if not AI_ALLOW_MOCK:
             raise
+        if usage_out is not None:
+            usage_out["fallback"] = True
         return generate_mock_summary(context_data)
 
 def generate_mock_summary(context_data: dict) -> str:
@@ -218,13 +251,28 @@ async def chat_with_ai(
 ):
     """Interactive AI chat endpoint with project context injection"""
 
-    _enforce_ai_rate_limit(current_user)
-
     if request.project_id is not None:
         project = db.query(ProjectModel).filter(ProjectModel.id == request.project_id).first()
         if not project:
             raise HTTPException(status_code=404, detail="Project not found")
         ensure_project_access(db, current_user, project.id)
+    _enforce_ai_rate_limit(current_user, request.project_id)
+
+    started = time.perf_counter()
+    usage: dict = {}
+
+    def _record_audit(status: str, fallback: bool = False) -> None:
+        record_ai_request_audit(
+            None,
+            user=current_user,
+            project_id=request.project_id,
+            endpoint="/api/v1/ai/chat",
+            model=DEEPSEEK_MODEL,
+            tokens=int(usage.get("total_tokens") or 0),
+            duration_ms=(time.perf_counter() - started) * 1000,
+            fallback=fallback,
+            status=status,
+        )
 
     messages = [
         {"role": msg.role, "content": sanitize_text(msg.content)}
@@ -252,6 +300,7 @@ async def chat_with_ai(
     if not DEEPSEEK_API_KEY:
         if not AI_ALLOW_MOCK:
             raise HTTPException(status_code=503, detail="AI service is not configured")
+        _record_audit("ok", True)
         return AIChatResponse(
             message=AIChatMessage(
                 role="assistant",
@@ -260,11 +309,14 @@ async def chat_with_ai(
         )
 
     try:
-        content = await _post_chat(messages)
+        content = await _post_chat(messages, usage_out=usage)
+        _record_audit("ok", False)
         return AIChatResponse(message=AIChatMessage(role="assistant", content=content))
-    except HTTPException:
+    except HTTPException as exc:
+        _record_audit(f"error:{exc.status_code}")
         raise
     except Exception as exc:
+        _record_audit("error:502")
         logger.error("AI chat failed: %s", exc)
         raise HTTPException(status_code=502, detail="AI service temporarily unavailable")
 
@@ -281,14 +333,22 @@ async def generate_project_summary(
 
     # Extract project context from the request
     context_data = request.context_data
-    
+    started = time.perf_counter()
+    usage: dict = {}
+
     try:
         # Generate AI summary
-        ai_summary = await generate_ai_summary(request.prompt, context_data)
+        ai_summary = await generate_ai_summary(request.prompt, context_data, usage_out=usage)
         
         # Parse insights and recommendations (simplified parsing)
         insights = extract_insights(ai_summary)
         recommendations = extract_recommendations(ai_summary)
+        record_ai_request_audit(
+            None, user=current_user, project_id=None, endpoint="/api/v1/ai/summary",
+            model=DEEPSEEK_MODEL, tokens=int(usage.get("total_tokens") or 0),
+            duration_ms=(time.perf_counter() - started) * 1000,
+            fallback=bool(usage.get("fallback")), status="ok",
+        )
         
         return AISummaryResponse(
             summary=ai_summary,
@@ -297,8 +357,14 @@ async def generate_project_summary(
         )
         
     except Exception as exc:
+        record_ai_request_audit(
+            None, user=current_user, project_id=None, endpoint="/api/v1/ai/summary",
+            model=DEEPSEEK_MODEL, tokens=int(usage.get("total_tokens") or 0),
+            duration_ms=(time.perf_counter() - started) * 1000,
+            fallback=bool(usage.get("fallback")), status="error:502",
+        )
         logger.error("Failed to generate AI summary: %s", exc)
-        raise HTTPException(status_code=500, detail="Failed to generate AI summary")
+        raise HTTPException(status_code=502, detail="Failed to generate AI summary")
 
 @router.get("/ai/project-summary/{project_id}")
 async def get_ai_project_summary(
@@ -308,14 +374,13 @@ async def get_ai_project_summary(
 ):
     """Generate AI summary for a specific project"""
 
-    _enforce_ai_rate_limit(current_user)
-
-    # Verify project access
+    # Verify project access before consuming the project's quota
     project = db.query(ProjectModel).filter(ProjectModel.id == project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
     
     ensure_project_access(db, current_user, project.id)
+    _enforce_ai_rate_limit(current_user, project_id)
     
     # Collect aggregated project data for AI analysis (counts only — no full table loads)
     total_joints = db.query(StructureMasterJointList).filter(
@@ -384,11 +449,20 @@ async def get_ai_project_summary(
     }
     
     prompt = f"Analyze the project status and provide insights for {project.name}"
-    
+    started = time.perf_counter()
+    usage: dict = {}
+
     try:
-        ai_summary = await generate_ai_summary(prompt, context_data)
+        ai_summary = await generate_ai_summary(prompt, context_data, usage_out=usage)
         insights = extract_insights(ai_summary)
         recommendations = extract_recommendations(ai_summary)
+        record_ai_request_audit(
+            None, user=current_user, project_id=project_id,
+            endpoint="/api/v1/ai/project-summary", model=DEEPSEEK_MODEL,
+            tokens=int(usage.get("total_tokens") or 0),
+            duration_ms=(time.perf_counter() - started) * 1000,
+            fallback=bool(usage.get("fallback")), status="ok",
+        )
         
         return AISummaryResponse(
             summary=ai_summary,
@@ -397,8 +471,15 @@ async def get_ai_project_summary(
         )
         
     except Exception as exc:
+        record_ai_request_audit(
+            None, user=current_user, project_id=project_id,
+            endpoint="/api/v1/ai/project-summary", model=DEEPSEEK_MODEL,
+            tokens=int(usage.get("total_tokens") or 0),
+            duration_ms=(time.perf_counter() - started) * 1000,
+            fallback=bool(usage.get("fallback")), status="error:502",
+        )
         logger.error("Failed to generate project summary: %s", exc)
-        raise HTTPException(status_code=500, detail="Failed to generate project summary")
+        raise HTTPException(status_code=502, detail="Failed to generate project summary")
 
 @router.get("/ai/inspection-summary/{inspection_id}")
 async def get_ai_inspection_summary(
@@ -408,8 +489,6 @@ async def get_ai_inspection_summary(
     current_user: UserModel = Depends(get_current_user)
 ):
     """Generate AI summary for a specific inspection"""
-
-    _enforce_ai_rate_limit(current_user)
 
     context_data = {}
     
@@ -472,12 +551,22 @@ async def get_ai_inspection_summary(
     else:
         raise HTTPException(status_code=400, detail="Invalid inspection type")
     
+    _enforce_ai_rate_limit(current_user, project.id)
     prompt = f"Analyze this {inspection_type} inspection and provide quality insights"
-    
+    started = time.perf_counter()
+    usage: dict = {}
+
     try:
-        ai_summary = await generate_ai_summary(prompt, context_data)
+        ai_summary = await generate_ai_summary(prompt, context_data, usage_out=usage)
         insights = extract_insights(ai_summary)
         recommendations = extract_recommendations(ai_summary)
+        record_ai_request_audit(
+            None, user=current_user, project_id=project.id,
+            endpoint="/api/v1/ai/inspection-summary", model=DEEPSEEK_MODEL,
+            tokens=int(usage.get("total_tokens") or 0),
+            duration_ms=(time.perf_counter() - started) * 1000,
+            fallback=bool(usage.get("fallback")), status="ok",
+        )
         
         return AISummaryResponse(
             summary=ai_summary,
@@ -486,8 +575,15 @@ async def get_ai_inspection_summary(
         )
         
     except Exception as exc:
+        record_ai_request_audit(
+            None, user=current_user, project_id=project.id,
+            endpoint="/api/v1/ai/inspection-summary", model=DEEPSEEK_MODEL,
+            tokens=int(usage.get("total_tokens") or 0),
+            duration_ms=(time.perf_counter() - started) * 1000,
+            fallback=bool(usage.get("fallback")), status="error:502",
+        )
         logger.error("Failed to generate inspection summary: %s", exc)
-        raise HTTPException(status_code=500, detail="Failed to generate inspection summary")
+        raise HTTPException(status_code=502, detail="Failed to generate inspection summary")
 
 
 @router.get("/ai/strategy/capabilities", response_model=AIStrategyCapabilitiesResponse)

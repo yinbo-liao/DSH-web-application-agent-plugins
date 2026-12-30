@@ -17,11 +17,13 @@ A comprehensive digital inspection management system designed for fabrication pr
 > budgets, RAG-memory evaluation, seeded Playwright E2E, API/PostgreSQL performance gates,
 > bundle gzip budgets, and durable `Idempotency-Key` retries. See the plugin READMEs,
 > [`docs/structure-project-upgrade-plan.md`](docs/structure-project-upgrade-plan.md),
+> [`docs/wave-b-security-report.md`](docs/wave-b-security-report.md),
 > [`docs/performance-baseline.md`](docs/performance-baseline.md) /
 > [`docs/web-development-improvement-plan.md`](docs/web-development-improvement-plan.md).
-> Verified baseline (2026-12-30): full `qa_gate --profile full --run` PASS, 205 backend tests,
-> 21 QA-script self-tests + 17 plugin stub tests + real Cordis integration, 63-case offline
-> AI/RAG eval, 8/8 seeded Playwright E2E, bundle/API/PostgreSQL load and EXPLAIN budgets pass.
+> Verified baseline (2026-12-30, after Wave B): full `qa_gate --profile full --run` PASS,
+> 245 backend tests at 70% coverage, 21 QA-script self-tests + 17 plugin stub tests + real
+> Cordis integration, 63-case offline AI/RAG eval, 8/8 seeded Playwright E2E,
+> bundle/API/PostgreSQL load and EXPLAIN budgets pass.
 
 ## 🌟 Features
 

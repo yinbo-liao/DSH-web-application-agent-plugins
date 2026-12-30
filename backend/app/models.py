@@ -740,6 +740,34 @@ class IdempotencyRecord(Base, TimestampMixin):
     )
 
 
+class AuditLog(Base):
+    """Durable, tamper-evident audit trail (SEC-006).
+
+    ``details`` contains sanitized before/after snapshots; ``prev_hash`` and
+    ``entry_hash`` form a SHA-256 chain over the previous entry hash plus the
+    canonical audit fields, so any edit to an earlier row invalidates every
+    subsequent hash.
+    """
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    timestamp = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    actor = Column(String(255), nullable=True, index=True)
+    action = Column(String(64), nullable=False, index=True)
+    entity = Column(String(64), nullable=False, index=True)
+    record_id = Column(Integer, nullable=True)
+    project_id = Column(
+        Integer, ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    details = Column(JSON, nullable=True)
+    prev_hash = Column(String(64), nullable=True)
+    entry_hash = Column(String(64), nullable=False, index=True)
+
+    __table_args__ = (
+        Index("ix_audit_logs_entity_id", "entity", "id"),
+    )
+
+
 # ============ POST-DEFINITION RELATIONSHIPS ============
 # Define relationships after all classes are defined to avoid circular references
 
